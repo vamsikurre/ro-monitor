@@ -301,6 +301,7 @@ extern "C" {
  * same as "leave it as is" (RS485_PROTOCOL.md §4.4). */
 #define FAN_ON_DECI_C_DEFAULT   380
 #define FAN_OFF_DECI_C_DEFAULT  360
+#define ALERT_BAT_HOT_MARGIN_DECI_C 30  /* battery-room alert: 3.0 C past fan_on */
 #define FAN_LIMIT_LOW_DECI      250
 #define FAN_LIMIT_HIGH_DECI     550
 #define FAN_MIN_HYST_DECI       10

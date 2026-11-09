@@ -649,15 +649,19 @@ static void evaluate_alerts(const hub_state_t *s)
     }
 
     if (!s->battery_room.fault && s->battery_online) {
-        /* Clears at fan_off, like the fan itself. Clearing at fan_on let a room
-         * hovering at 35.0-35.3 C re-trip every ALERT_REARM_MS - a notification
-         * every five minutes all afternoon, 2026-10-21. */
-        int16_t t = s->battery_room.temp_deci_c;
-        bool hot = t >= (int16_t)cal_fan_on_deci_c() ||
-                   (s_al_bat_hot.streak > 0 && t > (int16_t)cal_fan_off_deci_c());
-        snprintf(msg, sizeof(msg), "Battery room %d.%d C. Exhaust fan %s.",
-                 s->battery_room.temp_deci_c / 10, abs(s->battery_room.temp_deci_c % 10),
-                 s->fan_on ? "ON" : "not running");
+        /* The fan starting is the thermostat working, not news. Tripping at
+         * fan_on made every fan cycle a new trip: a room hovering on the band
+         * cycled the fan every 4-8 min and notified each time, 2026-11-09.
+         * Alert only when the room runs ALERT_BAT_HOT_MARGIN past fan_on - the
+         * fan is not coping or not running - and clear once back under fan_on. */
+        int16_t t  = s->battery_room.temp_deci_c;
+        int16_t on = (int16_t)cal_fan_on_deci_c();
+        bool hot = t >= on + ALERT_BAT_HOT_MARGIN_DECI_C ||
+                   (s_al_bat_hot.streak > 0 && t > on);
+        snprintf(msg, sizeof(msg), "Battery room %d.%d C. %s",
+                 t / 10, abs(t % 10),
+                 s->fan_on ? "Still heating with the exhaust fan ON: check the fan and the room."
+                           : "Exhaust fan not running.");
         alert_eval(&s_al_bat_hot, hot, msg, 0, ALERT_LEVEL_CONFIRM);
     }
 
