@@ -1919,8 +1919,9 @@ rail → C2 → AGND; row 19 rail → C1 **+** → C1 − → AGND.
 grounds return to (**not** the relay ground); 3V3 → ESP32 3V3.
 
 **Checks before it meets the ESP32:**
-1. Unpowered: column 1 to column 9 settles at ~5 kΩ; 3V3 pin to G at ~10 kΩ
-   (both drift while C1 charges from the meter); no S pin beeps to G.
+1. Unpowered: column 1 to column 9 settles at ~10 kΩ (R2); 3V3 pin to G at
+   ~20 kΩ (R1 + R2) — both drift while C1 charges from the meter; no S pin
+   beeps to G.
 2. 3.3 V fed into the header: column 1 reads ~1.65 V.
 3. A clamp plugged in with no current: that S pin reads ~1.65 V. A channel with
    no clamp reads ~0 V, which is normal (note above).
