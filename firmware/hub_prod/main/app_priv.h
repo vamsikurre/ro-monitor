@@ -385,7 +385,8 @@ typedef enum {
 #define RELAY_MAN_AUTO          0
 #define RELAY_MAN_OFF           1
 #define RELAY_MAN_ON            2
-bool relay_manual_set(int n, int mode);   /* n 1..RELAY_HUB_COUNT; false if out of range */
+#define RELAY_MAN_SUMP          (RELAY_HUB_COUNT + 1)   /* manual latch n for the RWT-node sump relay */
+bool relay_manual_set(int n, int mode);   /* n 1..RELAY_MAN_SUMP; false if out of range */
 int  relay_manual_get(int n);
 /* Poll loop silent this long -> the guard timer drops Relay 1. A cycle can take
  * ~7 s (POLL_CYCLE_MS note), so this is several missed cycles, not a slow one. */
@@ -614,6 +615,7 @@ const char *tctl_word(uint8_t why, bool quiet);
 #define PARAM_RL2               "RL2 Multiport"
 #define PARAM_STATUS            "Status"
 #define PARAM_RO_CONTROL        "RO Control"   /* hub TWT control state, tctl_word() */
+#define PARAM_SUMP_CONTROL      "Sump Control" /* hub RWT sump control state, tctl_word() */
 #define PARAM_HUB_IP            "IP Address"
 /* Wall-clock strings, not numbers: RainMaker has no timestamp type, and "02 Sep
  * 14:32" is what someone actually wants to read. Em-dash until the event has
@@ -794,6 +796,8 @@ typedef struct {
     bool     twt_float_closed;
     uint8_t  twt_ctl_why;           /* tctl_why_t from app_main.c: hub RO control state */
     bool     twt_ctl_quiet;         /* inside quiet hours right now */
+    uint8_t  sump_ctl_why;          /* tctl_why_t: hub sump control state (RWT switches) */
+    bool     sump_on;               /* node 0x02 acked its sump relay ON */
     bool     rl1_active;
     bool     rl2_active;
     bool     alarm_active;

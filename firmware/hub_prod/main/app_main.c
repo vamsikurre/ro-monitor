@@ -502,7 +502,7 @@ static alert_t s_al_bore_start, s_al_bore_phase, s_al_bore_dry, s_al_bore_latch;
 static alert_t s_al_bore_maxrun, s_al_sump_hold, s_al_sump_dry, s_al_sump_cap;
 static alert_t s_al_plant_on, s_al_plant_off;
 static alert_t s_al_short_cycle, s_al_dos_start;
-static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry, s_al_ctl_hold;
+static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry, s_al_ctl_hold, s_al_sump_hold;
 
 /* SWITCH_PCT_BEGIN - lifted and compiled by docs/check_switches.py.
  *
@@ -817,6 +817,10 @@ static void evaluate_alerts(const hub_state_t *s)
         snprintf(msg, sizeof(msg), "RO plant held off by the hub: %s.",
                  tctl_word(s->twt_ctl_why, s->twt_ctl_quiet));
         alert_eval(&s_al_ctl_hold, hold, msg, 0, ALERT_LEVEL_CONFIRM);
+        hold = s->sump_ctl_why == TCTL_HOLD_OFFLINE || s->sump_ctl_why == TCTL_HOLD_SWITCHES ||
+               s->sump_ctl_why == TCTL_HOLD_OVERFLOW;
+        snprintf(msg, sizeof(msg), "Sump held off by the hub: %s.", tctl_word(s->sump_ctl_why, false));
+        alert_eval(&s_al_sump_hold, hold, msg, 0, ALERT_LEVEL_CONFIRM);
     }
 
     if (s->dosing.pct >= 0) {
@@ -1134,22 +1138,22 @@ static void report_stamp(esp_rmaker_device_t *dev, const char *name,
  * falls back to its own thresholds.
  */
 
-static volatile int8_t s_relay_man[RELAY_HUB_COUNT];   /* RELAY_MAN_*, all AUTO at boot */
+static volatile int8_t s_relay_man[RELAY_MAN_SUMP];    /* RELAY_MAN_*, all AUTO at boot; last = sump */
 
 /* Latched from /cal and held until changed or the hub reboots. Applied by the
  * poll task on its next cycle, which is the only thing that drives the relays. */
 bool relay_manual_set(int n, int mode)
 {
-    if (n < 1 || n > RELAY_HUB_COUNT || mode < RELAY_MAN_AUTO || mode > RELAY_MAN_ON) return false;
+    if (n < 1 || n > RELAY_MAN_SUMP || mode < RELAY_MAN_AUTO || mode > RELAY_MAN_ON) return false;
     s_relay_man[n - 1] = (int8_t)mode;
-    ESP_LOGW(TAG, "RELAY %d (%s) manual: %s", n, relay_name(n - 1),
+    ESP_LOGW(TAG, "RELAY %d (%s) manual: %s", n, n == RELAY_MAN_SUMP ? "sump" : relay_name(n - 1),
              mode == RELAY_MAN_AUTO ? "AUTO" : mode == RELAY_MAN_ON ? "ON (energised)" : "OFF");
     return true;
 }
 
 int relay_manual_get(int n)
 {
-    return (n >= 1 && n <= RELAY_HUB_COUNT) ? s_relay_man[n - 1] : RELAY_MAN_AUTO;
+    return (n >= 1 && n <= RELAY_MAN_SUMP) ? s_relay_man[n - 1] : RELAY_MAN_AUTO;
 }
 
 static int64_t s_fan_mode_set_us = 0;
@@ -1901,6 +1905,32 @@ static void poll_task(void *arg)
             local.twt_ctl_why = (uint8_t)why;
             local.twt_ctl_quiet = tctl_quiet(hour, cal_twtc_quiet_start(), cal_twtc_quiet_end());
             s_tctl_fed_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1;   /* never 0 = "not yet" */
+
+            /* Sump permit on the RWT node's relay (WIRING.md 9.8): same state machine,
+             * no quiet hours. The node drops it after 30 s without this command. Only
+             * sent when it can matter, so a 1.03 node that ignores 0x07 costs nothing. */
+            static tctl_t s_sctl;
+            static uint8_t sump_miss;
+            volatile int8_t *sm = &s_relay_man[RELAY_MAN_SUMP - 1];
+            bool son = twt_ctl_step(&s_sctl, cal_sumpc_enabled(), local.rwt_online, local.rwt.sw,
+                                    hour, 0, 0, &why);
+            if (man_run_cancel(&sump_miss, local.rwt_online, local.rwt.sw) && *sm == RELAY_MAN_ON) {
+                *sm = RELAY_MAN_AUTO;
+                ESP_LOGW(TAG, "SUMP manual RUN cancelled: %s",
+                         sump_miss ? "RWT node offline" : "RWT overflow switch wet");
+            }
+            if (*sm != RELAY_MAN_AUTO) {
+                son = *sm == RELAY_MAN_ON;
+                why = son ? TCTL_MANUAL_RUN : TCTL_MANUAL_STOP;
+            }
+            if (cal_sumpc_enabled() || *sm != RELAY_MAN_AUTO || local.sump_on) {
+                uint8_t req = son ? 1 : 0, ack[RS485_MAX_PAYLOAD];
+                int len = rs485_poll(NODE_ADDR_RWT, CMD_SET_FAN_RELAY, &req, 1, ack);
+                bool was = local.sump_on;
+                local.sump_on = (len == 1 && ack[0]);
+                if (was != local.sump_on) ESP_LOGI(TAG, "SUMP relay %s", local.sump_on ? "ON" : "OFF");
+            }
+            local.sump_ctl_why = (uint8_t)why;
         }
         command_fan(&local);
 
@@ -2212,6 +2242,9 @@ static void poll_task(void *arg)
          * hub on a lease renewal or a router reboot, and a stale address in the
          * app is worse than none. report_str() only sends on change. */
         {
+            static char last_sump[32];
+            report_str(s_dev_ro_room, PARAM_SUMP_CONTROL, tctl_word(local.sump_ctl_why, false),
+                       last_sump, sizeof(last_sump));
             static char last_ctl[32];
             report_str(s_dev_ro_room, PARAM_RO_CONTROL,
                        tctl_word(local.twt_ctl_why, local.twt_ctl_quiet), last_ctl, sizeof(last_ctl));
@@ -2425,6 +2458,8 @@ static void build_node(esp_rmaker_node_t *node)
      * is published: the hub sets an mDNS name but never a DHCP hostname, so in a
      * client list it is an anonymous ESP_xxxxxx among the nodes. */
     esp_rmaker_device_add_param(s_dev_ro_room, ro_param(PARAM_RO_CONTROL, "esp.param.status",
+                                                        esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));
+    esp_rmaker_device_add_param(s_dev_ro_room, ro_param(PARAM_SUMP_CONTROL, "esp.param.status",
                                                         esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));
     esp_rmaker_device_add_param(s_dev_ro_room, ro_param(PARAM_HUB_IP, "esp.param.status",
                                                         esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));

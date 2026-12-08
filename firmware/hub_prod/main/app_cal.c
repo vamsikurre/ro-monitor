@@ -57,6 +57,7 @@ static uint16_t s_fan_on_deci_c  = FAN_ON_DECI_C_DEFAULT;
 static uint16_t s_fan_off_deci_c = FAN_OFF_DECI_C_DEFAULT;
 static uint16_t s_dark_lux       = DARK_LUX_DEFAULT;
 static uint16_t s_twtc_en = 0, s_twtc_qs = 22, s_twtc_qe = 6;   /* off by default */
+static uint16_t s_sumpc_en = 0;                                  /* off by default */
 static char     s_cal_pass[33]   = CAL_PASS_DEFAULT;
 /* 64, because a WPA2 passphrase is up to 63 characters. AP_PASS is the
  * shipped default and is in the repository, which is the whole reason this
@@ -99,6 +100,7 @@ uint16_t cal_dark_lux(void)                  { return s_dark_lux; }
 bool     cal_twtc_enabled(void)              { return s_twtc_en != 0; }
 uint8_t  cal_twtc_quiet_start(void)          { return (uint8_t)s_twtc_qs; }
 uint8_t  cal_twtc_quiet_end(void)            { return (uint8_t)s_twtc_qe; }
+bool     cal_sumpc_enabled(void)             { return s_sumpc_en != 0; }
 uint16_t cal_fan_off_deci_c(void)            { return s_fan_off_deci_c; }
 
 /* NVS keys are capped at 15 characters, which is why these are abbreviated
@@ -185,6 +187,7 @@ esp_err_t cal_init(void)
     load_u16(h, "twtc", "en", &s_twtc_en);
     load_u16(h, "twtc", "qs", &s_twtc_qs);
     load_u16(h, "twtc", "qe", &s_twtc_qe);
+    load_u16(h, "sumpc", "en", &s_sumpc_en);
     if (s_twtc_qs > 23 || s_twtc_qe > 23) { s_twtc_qs = 22; s_twtc_qe = 6; }
     load_u16(h, "plant", "lph", &s_plant_lph);
     load_u16(h, "hpp", "w", &s_motor_w[CAL_CT_HPP]);
@@ -401,6 +404,12 @@ esp_err_t cal_set_twtc(bool en, uint8_t qs, uint8_t qe)
     if (err == ESP_OK) err = store_u16("twtc", "qs", qs);
     if (err == ESP_OK) err = store_u16("twtc", "qe", qe);
     return err;
+}
+
+esp_err_t cal_set_sumpc(bool en)
+{
+    s_sumpc_en = en;
+    return store_u16("sumpc", "en", s_sumpc_en);
 }
 
 esp_err_t cal_set_press_range(cal_tank_t t, uint16_t range_mm)

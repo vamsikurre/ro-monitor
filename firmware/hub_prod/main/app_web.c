@@ -654,7 +654,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
          * When sump_floty is wired to node 0x06 (metered first, 11.4), this
          * becomes the %s the other two floats already use. */
         "\"aster\":{\"twt_floty\":%s,\"rwt_floty\":%s,\"sump_floty\":null,"
-                   "\"dos_lvl\":null,\"rl1\":%s,\"rl2\":%s,\"alarm\":%s,\"lps\":%s,\"ro_control\":\"%s\"},"
+                   "\"dos_lvl\":null,\"rl1\":%s,\"rl2\":%s,\"alarm\":%s,\"lps\":%s,\"ro_control\":\"%s\",\"sump_control\":\"%s\"},"
         "\"env\":{"
           "\"ro_room\":{\"t\":%d.%d,\"rh\":%d.%d,\"state\":\"%s\",\"src\":\"SHT30 . I2C 0x44\",\"age_s\":%d},"
           "\"battery_room\":{\"t\":%d.%d,\"rh\":%d.%d,\"fan\":%s,\"state\":\"%s\",\"src\":\"SHT30 . Node 0x04\",\"age_s\":%d},"
@@ -735,6 +735,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         s->alarm_active ? "true" : "false",
         s->lps_active ? "true" : "false",
         tctl_word(s->twt_ctl_why, s->twt_ctl_quiet),
+        tctl_word(s->sump_ctl_why, false),
 
         s->ro_room.temp_deci_c / 10, abs(s->ro_room.temp_deci_c % 10),
         s->ro_room.hum_deci_pct / 10, s->ro_room.hum_deci_pct % 10,
@@ -1400,6 +1401,19 @@ static esp_err_t cal_get(httpd_req_t *req)
         cal_twtc_enabled() ? " checked" : "",
         (unsigned)cal_twtc_quiet_start(), (unsigned)cal_twtc_quiet_end());
 
+    PAGE_APPEND(
+        "<fieldset id=sumpc><legend>Sump control (RWT)</legend>"
+        "<p>Now: <b>%s</b>, relay <b>%s</b></p>"
+        "<form method=post action='/api/cal/sumpc'>"
+        "<label><input type=checkbox name=en value=1%s> hub controls the sump motor</label> "
+        "<button>Save</button></form>"
+        "<p><small>Start at the RWT low switch, stop at high; overflow stops it at once. "
+        "Needs RWT node fw 1.04, all four RWT switches, and the node's D9 relay on the sump "
+        "panel's TWT FLOTY with the float lifted. Put the float back to bypass the hub "
+        "(WIRING.md 9.8).</small></p></fieldset>",
+        tctl_word(s->sump_ctl_why, false), s->sump_on ? "ON" : "OFF",
+        cal_sumpc_enabled() ? " checked" : "");
+
     PAGE_APPEND( "<fieldset id=wq><legend>Water quality probes</legend>");
     for (int i = 0; i < 2; i++) {          /* RWT, TWT - dosing and sump have no TDS probe */
         const cal_tank_cfg_t *c = cal_tank(i);
@@ -1487,14 +1501,16 @@ static esp_err_t cal_get(httpd_req_t *req)
 
     PAGE_APPEND(
         "<fieldset id=relays><legend>Relays (manual)</legend>");
-    for (int i = 0; i < RELAY_HUB_COUNT; i++) {
+    for (int i = 0; i < RELAY_MAN_SUMP; i++) {
         static const char *m_word[] = { "AUTO", "OFF", "ON" };
+        bool run_stop = i == 0 || i == RELAY_MAN_SUMP - 1;   /* permits, not fault lines */
         static const char *mode_val[] = { "auto", "on", "off" };
         int m = relay_manual_get(i + 1);
-        PAGE_APPEND("<p>%d &middot; %s: <b>%s</b> ", i + 1, relay_name(i),
-                    i == 0 && m == RELAY_MAN_ON ? "RUN" : i == 0 && m == RELAY_MAN_OFF ? "STOP" : m_word[m]);
+        PAGE_APPEND("<p>%d &middot; %s: <b>%s</b> ", i + 1,
+                    i == RELAY_MAN_SUMP - 1 ? "Sump (RWT node)" : relay_name(i),
+                    run_stop && m == RELAY_MAN_ON ? "RUN" : run_stop && m == RELAY_MAN_OFF ? "STOP" : m_word[m]);
         for (int k = 0; k < 3; k++) {
-            const char *label = k == 0 ? "Auto" : i == 0 ? (k == 1 ? "Run" : "Stop") : (k == 1 ? "On" : "Off");
+            const char *label = k == 0 ? "Auto" : run_stop ? (k == 1 ? "Run" : "Stop") : (k == 1 ? "On" : "Off");
             PAGE_APPEND(
                 "<form method=post action='/api/cal/relay' style='display:inline'>"
                 "<input type=hidden name=n value='%d'><input type=hidden name=mode value='%s'>"
@@ -1508,7 +1524,8 @@ static esp_err_t cal_get(httpd_req_t *req)
         "Auto = level control, Run = plant may run whatever the level or the hour, Stop = "
         "plant held. A wet TWT overflow switch, or the TWT node offline ~10 s, cancels Run back to Auto. <b>Relays 2&ndash;4</b> "
         "energised tell the Aster RWT empty / dosing low / the spare fault (&sect;7.2), which "
-        "stops the plant; Auto = released. The battery fan is under Fan Mode in the app."
+        "stops the plant; Auto = released. Sump Run fills the RWT whatever the level; a wet "
+        "RWT overflow or the RWT node offline cancels it. The battery fan is under Fan Mode in the app."
         "</small></p></fieldset>");
 
     PAGE_APPEND(
@@ -1918,6 +1935,15 @@ static esp_err_t motor_post(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"queued\":true}");
 }
 
+static esp_err_t cal_sumpc_post(httpd_req_t *req)
+{
+    char body[32], en[4];
+    if (read_body(req, body, sizeof(body)) != ESP_OK) return bad(req, "body too long");
+    bool on = form_field(body, "en", en, sizeof(en)) && en[0] == '1';  /* unchecked = absent */
+    if (cal_set_sumpc(on) != ESP_OK) return bad(req, "could not save");
+    return redirect_to(req, "/cal#sumpc");
+}
+
 static esp_err_t cal_twtc_post(httpd_req_t *req)
 {
     char body[96], en[4], qs[4], qe[4];
@@ -1973,7 +1999,7 @@ static esp_err_t cal_relay_post(httpd_req_t *req)
     }
     int mode = !strcmp(mbuf, "auto") ? RELAY_MAN_AUTO : !strcmp(mbuf, "on") ? RELAY_MAN_ON
              : !strcmp(mbuf, "off") ? RELAY_MAN_OFF : -1;
-    if (!relay_manual_set(atoi(nbuf), mode)) return bad(req, "relay 1-4, mode auto/on/off");
+    if (!relay_manual_set(atoi(nbuf), mode)) return bad(req, "relay 1-5, mode auto/on/off");
     return redirect_to(req, "/cal#relays");
 }
 
@@ -2150,6 +2176,7 @@ esp_err_t web_start(void)
         { "/api/cal/fan",   HTTP_POST, cal_fan_post,   false },
         { "/api/cal/plant", HTTP_POST, cal_plant_post, false },
         { "/api/cal/twtc",  HTTP_POST, cal_twtc_post,  false },
+        { "/api/cal/sumpc", HTTP_POST, cal_sumpc_post, false },
         { "/api/cal/wq",    HTTP_POST, cal_wq_post,    false },
         { "/api/cal/gf",    HTTP_POST, cal_gf_post,    false },
         { "/api/cal/ctl",   HTTP_POST, cal_ctl_post,   false },
