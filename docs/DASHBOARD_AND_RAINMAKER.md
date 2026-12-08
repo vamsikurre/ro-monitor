@@ -40,7 +40,7 @@ The ESP32 Central Hub hosts a zero-dependency, ultra-responsive HTML5/CSS/JavaSc
    * **Raw Water Pump (RWP):** 240V status indicator.
    * **Chemical Dosing Tank:** Level gauge with low-reagent warning.
    * **High Pressure Pump (HPP):** 240V contactor active indicator.
-   * **Astero Controller Indicators:** Real-time LED status for `TWT FLOTY`, `RL1`, `RL2`, `ALARM`, and RO Room Temperature/Humidity.
+   * **Astero Controller Indicators:** Real-time LED status for `TWT FLOTY`, `RL1`, `RL2`, `ALARM`, and RO Room Temperature/Humidity. An **RO control** row shows the hub's own run permit (`aster.ro_control`, `WIRING.md` §7.3).
 6. **Treated Water Tank (TWT - Roof Top):** Real-time percentage and full-tank cutoff indicator.
 7. **Battery Room Climate & Ventilation Zone:**
    * Temperature & Relative Humidity gauge from Node `0x04`.
@@ -116,6 +116,7 @@ not an aspirational layout.
 ESP32 Central Hub (RainMaker Node: "RO Plant Monitor - XXXX", MAC-suffixed)
 ├── Device 1: "RO Room" [Type: esp.device.other]
 │   ├── Param: Status (String, Read-Only) — primary
+│   ├── Param: RO Control (String, Read-Only) — hub run permit on Relay 1: off / idle / filling to high|low / holding: … (`WIRING.md` §7.3)
 │   ├── Param: Controller Fault (Boolean, Read-Only) — Aster AUX OP
 │   ├── Param: Low Pressure (Boolean, Read-Only) — Aster LPS
 │   ├── Param: RL1 Multiport (Boolean, Read-Only)

@@ -1,0 +1,108 @@
+"""Pin twt_ctl_step() and tctl_quiet() in app_main.c: the hub's RO run permit.
+
+Relay 1 on the Aster TWT FLOTY input is wired COM/NO (WIRING.md 7.3): energised
+permits production, so this function is the only thing that can start the plant.
+Day fills low -> high, quiet hours dead low -> low, and every safety hold drops
+the relay. Lifted from between TWT_CTL_BEGIN/END (and SWITCH_PCT, which it uses)
+and built with gcc, so what is tested is what ships.
+
+    python docs/check_twt_ctl.py    # from the repo root
+"""
+import io
+import os
+import subprocess
+import sys
+import tempfile
+
+MAIN = 'firmware/hub_prod/main/app_main.c'
+PRIV = 'firmware/hub_prod/main/app_priv.h'
+BLOCKS = [('/* SWITCH_PCT_BEGIN', '/* SWITCH_PCT_END */'),
+          ('/* TWT_CTL_BEGIN', '/* TWT_CTL_END */')]
+
+HARNESS = r'''
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+%s
+%s
+static int bad;
+static tctl_why_t why;
+static bool on;
+/* n polls, enabled, online, quiet 22 -> 6 */
+static bool run(tctl_t *c, int n, uint8_t sw, int hour) {
+    for (int i = 0; i < n; i++) on = twt_ctl_step(c, true, true, sw, hour, 22, 6, &why);
+    return on;
+}
+#define CHECK(name, cond) do { if (!(cond)) { printf("FAIL %%s (why=%%d)\n", name, (int)why); bad++; } } while (0)
+int main(void) {
+    tctl_t c = {0};
+    on = twt_ctl_step(&c, false, true, 0xF0, 12, 22, 6, &why);
+    CHECK("off_by_default", !on && why == TCTL_OFF);
+
+    c = (tctl_t){0};
+    CHECK("day_start_low", run(&c, 5, 0xF1, 12) && why == TCTL_FILLING);
+    CHECK("day_stop_high", !run(&c, 5, 0xF7, 12) && why == TCTL_IDLE);
+    CHECK("day_no_restart_above_low", !run(&c, 5, 0xF3, 12));
+
+    c = (tctl_t){0};
+    CHECK("night_waits_dead_low", !run(&c, 5, 0xF1, 23) && why == TCTL_QUIET);
+    CHECK("night_starts_dead_low", run(&c, 5, 0xF0, 23));
+    CHECK("night_stops_low", !run(&c, 5, 0xF3, 23));
+
+    c = (tctl_t){0};
+    run(&c, 5, 0xF0, 23);
+    CHECK("night_run_continues_at_6", run(&c, 5, 0xF3, 6));
+    CHECK("day_run_stops_high_after_6", !run(&c, 5, 0xF7, 6));
+
+    c = (tctl_t){0};
+    CHECK("unknown_clock_is_day", run(&c, 5, 0xF1, -1));
+
+    c = (tctl_t){0};
+    CHECK("boot_between_low_high_stays_off", !run(&c, 5, 0xF3, 12));
+
+    c = (tctl_t){0};
+    run(&c, 5, 0xF1, 12); run(&c, 5, 0xF3, 12);
+    run(&c, 1, 0xF7, 12);
+    CHECK("blip_ignored", run(&c, 5, 0xF3, 12));
+
+    for (int i = 0; i < 3; i++) on = twt_ctl_step(&c, true, false, 0xF3, 12, 22, 6, &why);
+    CHECK("offline_holds", !on && why == TCTL_HOLD_OFFLINE);
+    CHECK("offline_resume", run(&c, 5, 0xF3, 12));
+
+    CHECK("overflow_holds", !run(&c, 5, 0xFF, 12) && why == TCTL_HOLD_OVERFLOW);
+    CHECK("overflow_clears_want", !run(&c, 5, 0xF7, 12) && why == TCTL_IDLE);
+
+    c = (tctl_t){0};
+    CHECK("implausible_holds", !run(&c, 5, 0xF4, 12) && why == TCTL_HOLD_SWITCHES);
+    c = (tctl_t){0};
+    CHECK("two_switches_holds", !run(&c, 5, 0x91, 12) && why == TCTL_HOLD_SWITCHES);
+
+    CHECK("quiet_wrap", tctl_quiet(23, 22, 6) && tctl_quiet(3, 22, 6) &&
+                        !tctl_quiet(6, 22, 6) && !tctl_quiet(12, 22, 6) &&
+                        !tctl_quiet(21, 22, 6) && !tctl_quiet(3, 5, 5) &&
+                        !tctl_quiet(-1, 22, 6) && tctl_quiet(13, 13, 15));
+    puts(bad ? "twt-ctl: FAILED" : "twt-ctl: ok");
+    return bad != 0;
+}
+'''
+
+
+def main():
+    src = io.open(MAIN, encoding='utf-8').read()
+    body = ''
+    for begin, end in BLOCKS:
+        if begin not in src:
+            print('FAIL: marker %s not found in %s' % (begin, MAIN))
+            return 1
+        body += src[src.index(begin):src.index(end)] + '\n'
+    defs = ''.join(l for l in io.open(PRIV, encoding='utf-8')
+                   if l.startswith(('#define SW_', '#define TWT_CTL_')))
+    with tempfile.TemporaryDirectory() as d:
+        c, exe = os.path.join(d, 't.c'), os.path.join(d, 't.exe')
+        io.open(c, 'w', encoding='utf-8').write(HARNESS % (defs, body))
+        subprocess.check_call(['gcc', '-Wall', '-Werror', '-Wno-unused-function', '-o', exe, c])
+        return subprocess.call([exe])
+
+
+if __name__ == '__main__':
+    sys.exit(main())

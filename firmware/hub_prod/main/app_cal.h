@@ -154,6 +154,13 @@ uint16_t cal_fan_off_deci_c(void);
 uint16_t  cal_dark_lux(void);
 esp_err_t cal_set_dark_lux(uint16_t lux);
 
+/* Hub control of RO production from the TWT switches (WIRING.md 7.3). Off by
+ * default. Quiet hours are whole hours 0-23; start == end means none. */
+bool      cal_twtc_enabled(void);
+uint8_t   cal_twtc_quiet_start(void);
+uint8_t   cal_twtc_quiet_end(void);
+esp_err_t cal_set_twtc(bool en, uint8_t qs, uint8_t qe);
+
 /* Rated permeate output, litres per hour, for "litres produced today" = HPP run
  * hours x this. Nameplate is 1200; the skid's analogue meter reads ~900 and that
  * is the honest figure, so it is a knob, not a constant. */

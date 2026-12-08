@@ -379,6 +379,10 @@ typedef enum {
 #define SW_PCT_OVERFLOW         100
 /* Overflow is water on the roof: believe it in 3 polls, not ALERT_LEVEL_CONFIRM. */
 #define ALERT_OVERFLOW_CONFIRM  3
+/* Hub TWT control: a switch edge counts after this many polls (~10 s). */
+#define TWT_CTL_DEBOUNCE_POLLS  5
+/* The hub control state in words, for /cal, the dashboard, the app and alerts. */
+const char *tctl_word(uint8_t why, bool quiet);
 /* Consecutive cycles a level condition must hold before it is believed. At
  * POLL_CYCLE_MS that is about a minute - invisible against a tank that drains
  * over days, and longer than any flapping sensor stays on one side of a
@@ -600,6 +604,7 @@ typedef enum {
 #define PARAM_RL1               "RL1 Multiport"
 #define PARAM_RL2               "RL2 Multiport"
 #define PARAM_STATUS            "Status"
+#define PARAM_RO_CONTROL        "RO Control"   /* hub TWT control state, tctl_word() */
 #define PARAM_HUB_IP            "IP Address"
 /* Wall-clock strings, not numbers: RainMaker has no timestamp type, and "02 Sep
  * 14:32" is what someone actually wants to read. Em-dash until the event has
@@ -778,6 +783,8 @@ typedef struct {
 
     bool     fan_on;
     bool     twt_float_closed;
+    uint8_t  twt_ctl_why;           /* tctl_why_t from app_main.c: hub RO control state */
+    bool     twt_ctl_quiet;         /* inside quiet hours right now */
     bool     rl1_active;
     bool     rl2_active;
     bool     alarm_active;

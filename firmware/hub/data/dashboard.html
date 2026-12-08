@@ -2094,6 +2094,9 @@ function render(s) {
               : [v ? closed : open, v ? kind : "off", ""];
   rows($("#cAster"), [
     ["TWT FLOTY",  ...contact(A.twt_floty,  "Closed", "Open", "on")],
+    /* The hub's own run permit on Relay 1 (WIRING.md 7.3), not a contact. */
+    ["RO control", A.ro_control == null ? "—" : A.ro_control,
+                   A.ro_control == null ? "off" : A.ro_control.startsWith("holding") ? "warn" : "on"],
     /* "Not wired" is only true when the hub is answering and reports null for
        this one contact. With the hub offline every contact is null, and the
        reason is the hub, not the optocoupler. */
@@ -2341,7 +2344,7 @@ const demo = {
     twt: { ppm: 31, t: 28.1, fitted: true, live: true, age_s: 4 },
     rejection: 95,
   },
-  aster: { twt_floty: false, rwt_floty: true, sump_floty: false, dos_lvl: true, rl1: true, rl2: true, alarm: false, lps: false },
+  aster: { twt_floty: false, rwt_floty: true, sump_floty: false, dos_lvl: true, rl1: true, rl2: true, alarm: false, lps: false, ro_control: "idle" },
   motors: {
     hpp: { amps: 8.4 }, rwp: { amps: 5.1 }, overcurrent: false, no_production: false,
     /* dry:false with a threshold set, so demo shows the armed-and-healthy case.

@@ -502,7 +502,7 @@ static alert_t s_al_bore_start, s_al_bore_phase, s_al_bore_dry, s_al_bore_latch;
 static alert_t s_al_bore_maxrun, s_al_sump_hold, s_al_sump_dry, s_al_sump_cap;
 static alert_t s_al_plant_on, s_al_plant_off;
 static alert_t s_al_short_cycle, s_al_dos_start;
-static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry;
+static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry, s_al_ctl_hold;
 
 /* SWITCH_PCT_BEGIN - lifted and compiled by docs/check_switches.py.
  *
@@ -531,6 +531,66 @@ static int16_t tank_switch_pct(uint8_t sw)
     return pct;
 }
 /* SWITCH_PCT_END */
+
+/* TWT_CTL_BEGIN - lifted and compiled by docs/check_twt_ctl.py.
+ *
+ * The hub's RO run permit (spec 2026-12-08-twt-hub-control-design). Relay 1 is
+ * COM/NO on the Aster TWT FLOTY input with the float lifted, so energised
+ * PERMITS production and anything that drops it stops the plant: that is the
+ * fail-safe, and every hold below returns false. Day fills low -> high; quiet
+ * hours start only at dead low and stop at low. A run follows the rule of the
+ * hour it is in. */
+typedef enum { TCTL_OFF, TCTL_FILLING, TCTL_IDLE, TCTL_QUIET,
+               TCTL_HOLD_OFFLINE, TCTL_HOLD_SWITCHES, TCTL_HOLD_OVERFLOW } tctl_why_t;
+typedef struct { bool want_run; uint8_t stable, cand, cand_n; } tctl_t;
+
+/* hour -1 = clock not set: never quiet. start == end: no quiet hours. */
+static bool tctl_quiet(int hour, uint8_t start, uint8_t end)
+{
+    if (hour < 0 || start == end) return false;
+    return start < end ? (hour >= start && hour < end)
+                       : (hour >= start || hour < end);
+}
+
+static bool twt_ctl_step(tctl_t *c, bool enabled, bool online, uint8_t sw,
+                         int hour, uint8_t q_start, uint8_t q_end, tctl_why_t *why)
+{
+    if (!enabled) { c->want_run = false; *why = TCTL_OFF; return false; }
+    if (online) {                         /* an offline node's byte is stale */
+        if (sw == c->cand) { if (c->cand_n < 255) c->cand_n++; }
+        else { c->cand = sw; c->cand_n = 1; }
+        if (c->cand_n >= TWT_CTL_DEBOUNCE_POLLS) c->stable = c->cand;
+    }
+    uint8_t s = c->stable;
+    if (!online)                                    { *why = TCTL_HOLD_OFFLINE;  return false; }
+    if ((s >> 4) != 0x0F || !switches_plausible(s)) { *why = TCTL_HOLD_SWITCHES; return false; }
+    if (s & SW_OVERFLOW) { c->want_run = false;       *why = TCTL_HOLD_OVERFLOW; return false; }
+    bool quiet = tctl_quiet(hour, q_start, q_end);
+    if (c->want_run) {
+        if (s & (quiet ? SW_LOW : SW_HIGH)) c->want_run = false;
+    } else {
+        if (!(s & (quiet ? SW_DEAD_LOW : SW_LOW))) c->want_run = true;
+    }
+    *why = c->want_run ? TCTL_FILLING : quiet ? TCTL_QUIET : TCTL_IDLE;
+    return c->want_run;
+}
+/* TWT_CTL_END */
+
+static tctl_t s_tctl;
+
+const char *tctl_word(uint8_t why, bool quiet)
+{
+    switch ((tctl_why_t)why) {
+        case TCTL_OFF:           return "off";
+        case TCTL_FILLING:       return quiet ? "filling to low" : "filling to high";
+        case TCTL_IDLE:          return "idle";
+        case TCTL_QUIET:         return "holding: quiet hours";
+        case TCTL_HOLD_OFFLINE:  return "holding: TWT offline";
+        case TCTL_HOLD_SWITCHES: return "holding: switches fault";
+        case TCTL_HOLD_OVERFLOW: return "holding: OVERFLOW";
+    }
+    return "?";
+}
 
 /* Where the water is, in words, for a tank read by switches alone (RWT until
  * its transducer). Shared by the alert text, the app and the console. */
@@ -707,6 +767,16 @@ static void evaluate_alerts(const hub_state_t *s)
 
     tank_switch_alerts(&s->twt, s->twt_online, "Treated", &s_al_twt_over, &s_al_twt_dry);
     tank_switch_alerts(&s->rwt, s->rwt_online, "Raw", &s_al_rwt_over, &s_al_rwt_dry);
+
+    /* Hub control holding the plant off for a safety reason - not quiet hours,
+     * which is the plan working. Once per hold. */
+    {
+        bool hold = s->twt_ctl_why == TCTL_HOLD_OFFLINE || s->twt_ctl_why == TCTL_HOLD_SWITCHES ||
+                    s->twt_ctl_why == TCTL_HOLD_OVERFLOW;
+        snprintf(msg, sizeof(msg), "RO plant held off by the hub: %s.",
+                 tctl_word(s->twt_ctl_why, s->twt_ctl_quiet));
+        alert_eval(&s_al_ctl_hold, hold, msg, 0, ALERT_LEVEL_CONFIRM);
+    }
 
     if (s->dosing.pct >= 0) {
         bool low = s->dosing.pct < ALERT_DOSING_LOW_PCT;
@@ -1794,6 +1864,19 @@ static void poll_task(void *arg)
             dark_update(&local);
         }
         relay_test_expire();
+        {
+            /* Hub RO run permit on Relay 1 (COM/NO, WIRING.md 7.3). A running
+             * /cal test pulse owns the relay until it expires. */
+            int hour = -1;
+            time_t now = (time_t)now_epoch();
+            if (now) { struct tm tm; localtime_r(&now, &tm); hour = tm.tm_hour; }
+            tctl_why_t why;
+            bool on = twt_ctl_step(&s_tctl, cal_twtc_enabled(), local.twt_online, local.twt.sw,
+                                   hour, cal_twtc_quiet_start(), cal_twtc_quiet_end(), &why);
+            if (s_relay_test_until_us[0] == 0) relay_set(0, on);
+            local.twt_ctl_why = (uint8_t)why;
+            local.twt_ctl_quiet = tctl_quiet(hour, cal_twtc_quiet_start(), cal_twtc_quiet_end());
+        }
         command_fan(&local);
 
         /* --- hub-local sensing, with the bus now idle for the rest of the cycle --- */
@@ -2104,6 +2187,9 @@ static void poll_task(void *arg)
          * hub on a lease renewal or a router reboot, and a stale address in the
          * app is worse than none. report_str() only sends on change. */
         {
+            static char last_ctl[32];
+            report_str(s_dev_ro_room, PARAM_RO_CONTROL,
+                       tctl_word(local.twt_ctl_why, local.twt_ctl_quiet), last_ctl, sizeof(last_ctl));
             static char last_ip[16];
             char ip_s[16] = "-";
             esp_netif_ip_info_t ip;
@@ -2313,6 +2399,8 @@ static void build_node(esp_rmaker_node_t *node)
      * instead of from the router's DHCP table. It is the only place the address
      * is published: the hub sets an mDNS name but never a DHCP hostname, so in a
      * client list it is an anonymous ESP_xxxxxx among the nodes. */
+    esp_rmaker_device_add_param(s_dev_ro_room, ro_param(PARAM_RO_CONTROL, "esp.param.status",
+                                                        esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));
     esp_rmaker_device_add_param(s_dev_ro_room, ro_param(PARAM_HUB_IP, "esp.param.status",
                                                         esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));
 

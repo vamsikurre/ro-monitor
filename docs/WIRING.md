@@ -584,11 +584,11 @@ display leads the alarm contact by up to the `LPS TRIP` time, factory 3 min.
 
 ### 7.2. Relay Contacts to Asterro Terminal Interconnections (Dry Contacts)
 
-Polarity follows Section 6.1 and is **not** interchangeable between terminals. Every de-energized state below is "plant permitted to run", so a hub reset, a firmware crash or loss of the 5V coil rail leaves the panel running on its own real switches — fail-safe by construction.
+Polarity follows Section 6.1 and is **not** interchangeable between terminals. **Relay 1 is the exception since 2026-12-08 (§7.3): it is the hub's run permit, wired `COM`/`NO`, so de-energised stops the plant.** Every other de-energized state below is "plant permitted to run", so a hub reset, a firmware crash or loss of the 5V coil rail leaves the panel running on its own real switches — fail-safe by construction.
 
 | Relay Channel | ESP32 GPIO | Target Asterro Terminal | Relay Contacts Used | De-energized (default / boot) | Energized |
 | :---: | :---: | :--- | :---: | :--- | :--- |
-| **Relay 1** | **GPIO 27** | `TWT FLOTY [ C ]` & `[ NC ]` | `COM` & `NC` | **Closed** = tank not full, plant may run | **Open** = `TW TANK FULL!!` |
+| **Relay 1** | **GPIO 27** | `TWT FLOTY [ C ]` & `[ NC ]`, **float lifted** | **`COM` & `NO`** (since 2026-12-08, §7.3) | **Open** = `TW TANK FULL!!` — **plant held**. Hub dead or control off = plant stops | **Closed** = run permitted by hub control |
 | **Relay 2** | **GPIO 23** | `RWT FLOTY [ C ]` & `[ NC ]` | `COM` & `NC` | **Closed** = raw water available | **Open** = `RW TANK EMPTY!!` |
 | **Relay 3** | **GPIO 18** | `DOS LVL [ C ]` & `[ NC ]`   | `COM` & `NC` | **Closed** = chemical OK | **Open** = dosing low |
 | **Relay 4** | **GPIO 19** | Spare — see note below | `COM` & `NC` for `LPS`, `COM` & `NO` for `HPS` | `LPS` form: **closed** = pressure OK. `HPS` form: **open** = pressure OK | trip |
@@ -629,6 +629,46 @@ a test will not override a fan deliberately forced OFF from the app.
   (Dos Level)| NC (Normally Closed)    +---------------->| DOS LVL   [ NC ]      |
              +-------------------------+                 +-----------------------+
 ```
+
+### 7.3. Hub control of RO production (Relay 1, TWT)
+
+Decided 2026-12-08 — `docs/superpowers/specs/2026-12-08-twt-hub-control-design.md`.
+The hub, not the float, decides when the plant makes water, from the four TWT
+switches (§9.7). The Aster still runs its own interlocks (LPS, RWT, dosing, flushes);
+the hub only **permits**.
+
+| Period | Start (permit) | Stop |
+| :--- | :--- | :--- |
+| Day | low switch dry | high switch wet |
+| Quiet hours (default 22–06, `/cal`) | dead-low switch dry | low switch wet |
+
+A run follows the rule of the hour it is in. A switch counts after ~10 s steady. With
+no synced clock, day rules apply. The hub drops the permit, whatever the hour, when
+TWT is offline, when the switches disagree or are not all fitted, or when the
+overflow switch is wet. Each of those raises one *RO plant held off by the hub*
+alert. State is shown on `/cal`, the dashboard's Aster panel (*RO control*) and the
+app (*RO Control*). A hub that reboots mid-fill holds until low goes dry again:
+never an overfill, possibly a part-filled tank.
+
+**Why `COM`/`NO`.** With the float disconnected, a `COM`/`NC` relay would let the plant
+run on any hub crash, with nothing to stop it — the 2026-09-13 overflow again.
+`COM`/`NO` makes every hub failure a stopped plant and a draining tank, and the
+dead-low alert reports that.
+
+**Commissioning:**
+1. Plant stopped or in manual. Lift the float wires off `TWT FLOTY`, insulate and
+   coil them nearby.
+2. Hub running, relay idle: meter `TWT FLOTY`. **Open** = the relay is on `COM`/`NO`.
+   Closed = move that wire from `NC` to `NO` on relay channel 1.
+3. `/cal` Relay 1 test: click, and **closed for 5 s**. Reversed means the module's
+   trigger polarity disagrees with `RELAY_ON` (§7.2 as-built note): fix the
+   constant, not the wiring.
+4. Enable *RO control (TWT)* on `/cal`. Watch one day fill (low → high) and one
+   quiet-hours decision.
+
+**Bypass, at any time:** lift the relay wires and land the float back on
+`TWT FLOTY`. The plant is then exactly as it was before the hub. With control OFF and
+the float lifted, **the plant cannot run.**
 
 ---
 

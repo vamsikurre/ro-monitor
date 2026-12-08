@@ -655,7 +655,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
          * When sump_floty is wired to node 0x06 (metered first, 11.4), this
          * becomes the %s the other two floats already use. */
         "\"aster\":{\"twt_floty\":%s,\"rwt_floty\":%s,\"sump_floty\":null,"
-                   "\"dos_lvl\":null,\"rl1\":%s,\"rl2\":%s,\"alarm\":%s,\"lps\":%s},"
+                   "\"dos_lvl\":null,\"rl1\":%s,\"rl2\":%s,\"alarm\":%s,\"lps\":%s,\"ro_control\":\"%s\"},"
         "\"env\":{"
           "\"ro_room\":{\"t\":%d.%d,\"rh\":%d.%d,\"state\":\"%s\",\"src\":\"SHT30 . I2C 0x44\",\"age_s\":%d},"
           "\"battery_room\":{\"t\":%d.%d,\"rh\":%d.%d,\"fan\":%s,\"state\":\"%s\",\"src\":\"SHT30 . Node 0x04\",\"age_s\":%d},"
@@ -735,6 +735,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         s->rl2_active ? "true" : "false",
         s->alarm_active ? "true" : "false",
         s->lps_active ? "true" : "false",
+        tctl_word(s->twt_ctl_why, s->twt_ctl_quiet),
 
         s->ro_room.temp_deci_c / 10, abs(s->ro_room.temp_deci_c % 10),
         s->ro_room.hum_deci_pct / 10, s->ro_room.hum_deci_pct % 10,
@@ -1385,6 +1386,21 @@ static esp_err_t cal_get(httpd_req_t *req)
         FAN_LIMIT_HIGH_DECI / 10, FAN_LIMIT_HIGH_DECI % 10,
         FAN_MIN_HYST_DECI / 10, FAN_MIN_HYST_DECI % 10);
 
+    PAGE_APPEND(
+        "<fieldset id=twtc><legend>RO control (TWT)</legend>"
+        "<p>Now: <b>%s</b></p>"
+        "<form method=post action='/api/cal/twtc'>"
+        "<label><input type=checkbox name=en value=1%s> hub controls RO production</label><br>"
+        "quiet hours from <input name=qs size=3 value='%u'> to <input name=qe size=3 value='%u'> h "
+        "<button>Save</button></form>"
+        "<p><small>Day: start at the low switch, stop at high. Quiet hours: start only at "
+        "dead low, stop at low. Relay 1 must be wired COM/NO on TWT FLOTY with the float "
+        "lifted. With control OFF the plant cannot run - put the float back to bypass the "
+        "hub (WIRING.md 7.2).</small></p></fieldset>",
+        tctl_word(s->twt_ctl_why, s->twt_ctl_quiet),
+        cal_twtc_enabled() ? " checked" : "",
+        (unsigned)cal_twtc_quiet_start(), (unsigned)cal_twtc_quiet_end());
+
     PAGE_APPEND( "<fieldset id=wq><legend>Water quality probes</legend>");
     for (int i = 0; i < 2; i++) {          /* RWT, TWT - dosing and sump have no TDS probe */
         const cal_tank_cfg_t *c = cal_tank(i);
@@ -1910,6 +1926,21 @@ static esp_err_t motor_post(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"queued\":true}");
 }
 
+static esp_err_t cal_twtc_post(httpd_req_t *req)
+{
+    char body[96], en[4], qs[4], qe[4];
+    if (read_body(req, body, sizeof(body)) != ESP_OK) return bad(req, "body too long");
+    if (!form_field(body, "qs", qs, sizeof(qs)) || !form_field(body, "qe", qe, sizeof(qe))) {
+        return bad(req, "need qs and qe");
+    }
+    bool on = form_field(body, "en", en, sizeof(en)) && en[0] == '1';  /* unchecked = absent */
+    int a = atoi(qs), b = atoi(qe);
+    if (a < 0 || a > 23 || b < 0 || b > 23 || cal_set_twtc(on, (uint8_t)a, (uint8_t)b) != ESP_OK) {
+        return bad(req, "rejected: hours 0-23");
+    }
+    return redirect_to(req, "/cal#twtc");
+}
+
 static esp_err_t cal_plant_post(httpd_req_t *req)
 {
     char body[96], val[8];
@@ -2136,6 +2167,7 @@ esp_err_t web_start(void)
         { "/api/cal/ct_dry", HTTP_POST, cal_ct_dry_post, false },
         { "/api/cal/fan",   HTTP_POST, cal_fan_post,   false },
         { "/api/cal/plant", HTTP_POST, cal_plant_post, false },
+        { "/api/cal/twtc",  HTTP_POST, cal_twtc_post,  false },
         { "/api/cal/wq",    HTTP_POST, cal_wq_post,    false },
         { "/api/cal/gf",    HTTP_POST, cal_gf_post,    false },
         { "/api/cal/ctl",   HTTP_POST, cal_ctl_post,   false },
