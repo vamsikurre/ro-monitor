@@ -83,7 +83,7 @@ was never built.
 | **Float-loop parts** | 1.2 kΩ 0.25 W, 1N4148, 10 kΩ, 100 nF × 2, TVS SMBJ15CA | 1 set | 1.2 kΩ sets ~9 mA; 1N4148 reverse across the opto LED; 10 kΩ + 100 nF on GPIO 26 (second 100 nF spare); TVS across the float wires at the board |
 | **Bypass switches** | 2-pole (borewell), 1-pole (sump) | 2 | Take the node out of the starter / float circuit — `WIRING.md` §11.2 |
 | **Junction box** | Weatherproof | 1 | Above-water joint between the float extension cable and the sump float |
-| **Relay Module (Single)** | 1-Channel 5V Relay Board | 1 | Battery Room (Exhaust Fan Switching) |
+| **Relay Module (Single)** | 1-Channel 5V Relay Board | 2 | Battery Room (Exhaust Fan Switching); RWT node `0x02` sump float relay (`WIRING.md` §9.8) |
 | **Ultrasonic Sensors** | Waterproof Ultrasonic (**AJ-SR04M**) | 4 | **Dosing (wired direct to hub)**, RWT (`0x02`), TWT (`0x03`), Ground Sump (`0x05`). Confirm `R19` mode pad is empty (Trig/Echo mode) — `WIRING.md` §9.0 |
 | **Resistors** | 1 kΩ + 1.8 kΩ (1/4 W) | 2 pairs | `ECHO` 5V→3.3V dividers: hub dosing sensor + ground-floor sump sensor. **1.8 kΩ as built**, not the 2 kΩ originally specified — `WIRING.md` §1, §13 |
 | **Environmental Sensors** | GY-SHT30-D Digital Temp & Humidity | 2 | 1x RO Room (Hub I2C) + 1x Battery Room (Node 4 I2C) |
@@ -133,8 +133,9 @@ was never built.
 | **D6** | `SW_DEAD_LOW` | XKC level switch `OUT` (yellow) | Input | HIGH = wet. 10 kΩ pull-down. `0x02` and `0x03` (`WIRING.md` §9.7) |
 | **D7** | `US_TRIG` | — (was AJ-SR04M `TRIG`) | Output | **Unused since 2026-12-08**: no ultrasonic on either tank. Driven LOW; wire nothing |
 | **D8** | `US_ECHO` | — (was AJ-SR04M `ECHO`) | Input | **Unused since 2026-12-08** |
-| **D10** | `SW_LOW` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03` only |
-| **D11** | `SW_HIGH` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03` only |
+| **D9** | `OUT_SUMP_RLY` | 1-Channel Relay Board `IN` | Output | `0x02` only, fw 1.04: active LOW sump-motor float relay (`WIRING.md` §9.8). Unconnected on `0x03` |
+| **D10** | `SW_LOW` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03`, and `0x02` from fw 1.04 |
+| **D11** | `SW_HIGH` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03`, and `0x02` from fw 1.04 |
 | **D12** | `SW_OVERFLOW` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x02` and `0x03` |
 | **A0** | `ADDR_SEL0` | Hardware Node Address Bit 0 | Input | `INPUT_PULLUP`: open = 1, GND = 0. `ADDR_MAP` lookup: `WIRING.md` §9.1 |
 | **A1** | `ADDR_SEL1` | Hardware Node Address Bit 1 | Input | `0x02` = A0 GND. `0x03` = A1 GND. `0x04` = both open. Both GND = unassigned |

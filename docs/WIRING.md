@@ -855,11 +855,12 @@ the outlet, low, high, and overflow ~50 mm under the overflow lip. A tee and bal
 valve at the foot flush silt. XKC sensors cannot see through the concrete wall
 itself — that is why the pipe exists.
 
-**RWT:** two **XKC-Y25-V** on the outside of the plastic wall: dead low and
-overflow. **No ultrasonic on either tank** (unreliable, removed 2026-12-08), so until
-RWT gets its own PR15C transducer the dashboard shows no RWT percentage — the gauge
-is hatched and the chip reads *Below dead low* / *Above dead low* / *Overflowing*
-(tank state `SWITCHES`). The RWT board does **not** have the `J-LOOP`/`J-PRESS`
+**RWT:** **XKC-Y25-V** on the outside of the plastic wall. First two, dead low and
+overflow; from node fw 1.04 (2026-12-09) all four, adding **low** and **high** for the
+sump control (§9.8). **No ultrasonic on either tank** (unreliable, removed 2026-12-08).
+With only two switches the dashboard shows no RWT percentage — the gauge is hatched
+and the chip reads *Below dead low* / *Above dead low* / *Overflowing* (tank state
+`SWITCHES`); with all four it gets the same 0 / 10 / 30 / 97 / 100 % step as TWT. The RWT board does **not** have the `J-LOOP`/`J-PRESS`
 provision (§9.4 — only the TWT board was built with it): add the 100 Ω sense
 resistor, RC filter and header before fitting a transducer there.
 
@@ -871,14 +872,14 @@ switch is wet, so **hang the probes below the dead-low switch height**.
 | Brown (+) | Brown + brown-white | **+5 V** buck. Never 9/12 V: the output swings to the supply and goes straight into the Nano |
 | Blue (−) | Blue + blue-white | GND |
 | Yellow, dead low | Orange | `D6` |
-| Yellow, low (TWT) | Orange-white | `D10` |
-| Yellow, high (TWT) | Green | `D11` |
+| Yellow, low | Orange-white | `D10` |
+| Yellow, high | Green | `D11` |
 | Yellow, overflow | Green-white | `D12` |
 | Black (mode) | — | **insulated, floating** (normally open: HIGH = wet). Grounding it inverts the sensor (§13.2) |
 
 A **10 kΩ pull-down** from each input to GND at the node, so a cut wire reads dry.
-Fitted switches are fixed in firmware by address (0x03 = all four, 0x02 = dead low +
-overflow) and reported in `CMD_READ_LEVEL` byte 7 (`RS485_PROTOCOL.md` §4.2).
+Fitted switches are fixed in firmware by address (all four on both since fw 1.04;
+0x02 on fw 1.03 = dead low + overflow) and reported in `CMD_READ_LEVEL` byte 7 (`RS485_PROTOCOL.md` §4.2).
 
 **Hub behaviour.** With no continuous sensor the TWT level is a step: 0 / 10 / 30 / 97 /
 100 % by highest wet switch (`SW_PCT_*`), so "tank full" and *TWT Last Full* fire at the
@@ -887,6 +888,42 @@ still for hours). Overflow alerts after 3 polls and repeats hourly; dead low ale
 once. A wet switch above a dry one is reported as implausible and drives no level and
 no alert. When the transducer is fitted (`J-PRESS`), its reading takes over the level
 and the switches remain the overflow / dead-low backstop.
+
+### 9.8. Sump relay on the RWT node (0x02) — hub fills RWT from its switches
+
+Added 2026-12-09; design `docs/superpowers/specs/2026-12-09-rwt-sump-control-design.md`.
+The sump motor's Astero panel (§11.2) fills the RWT, and its `TWT FLOTY` input is
+fed by the RWT float through a wire that already runs down from the tank. A relay on
+the RWT node takes the float's place on that wire; the hub decides.
+
+- **Relay:** a 1-channel 5 V relay module, the battery-room fan part. `VCC` 5 V buck,
+  `GND`, `IN` to **`D9`** (active LOW; the node holds it HIGH = off from boot).
+  It adds ~70 mA to the node's 5 V supply.
+- **Contact choice — de-energised must read "tank full":** lift the float wires at
+  the panel and land the relay there. If the Astero reads an **open** loop as full,
+  use `COM`/`NO`; if it reads **closed** as full, use `COM`/`NC`. Then a dead hub,
+  dead bus or dead node stops the sump — the RWT drains, the RO plant stops on RWT
+  dead low and the dead-low alert says so. It cannot overflow.
+- **Control:** start at **low** dry, stop at **high** wet, a wet **overflow** stops it
+  at once, a switch fault or 5 missed polls holds it off. No quiet hours. The hub
+  sends `0x07` every poll cycle; the node drops the relay after 30 s of silence
+  (`RS485_PROTOCOL.md` §4.4). Off by default: `/cal` → *Sump control (RWT)*.
+- **Manual:** `/cal` → *Relays (manual)* → row 5 *Sump (RWT node)*: Auto / Run /
+  Stop, latched until changed or reboot. A wet RWT overflow switch or the RWT node
+  offline cancels Run.
+- **Not with node `0x06`'s `RLY_SUMP_STOP` (§11.2) on the same loop** while this is in
+  use: one owner per float input.
+
+**Commissioning:**
+1. Fit the low and high switches (§9.7 table, `D10`/`D11`) and flash node fw 1.04.
+   The dashboard shows all four RWT switches and a step percentage.
+2. Fit the relay on `D9`. At the sump panel lift the float wires, land the relay
+   contact, meter it, and pick NO/NC so the hub idle reads "full" (sump stays off).
+3. `/cal` Sump **Run**: the sump starts. **Stop**, or Auto with control off: it stays
+   off. Leave it on **Auto**.
+4. Enable *Sump control (RWT)*; watch one fill from low to high.
+
+**Bypass, at any time:** lift the relay wires and land the float back on `TWT FLOTY`.
 
 ### 9.0. AJ-SR04M Sensor Notes (applies to every ultrasonic node and the hub's dosing sensor)
 
@@ -1813,6 +1850,9 @@ circuit, starter on its own buttons.
 | | COM + **NO** | if a **closed** loop reads as "tank full": across the two `TWT FLOTY` terminals |
 
 Bypass switch: shorts the NC (series case) or opens the NO (parallel case).
+
+> **Since 2026-12-09 the RWT node's own relay (§9.8) can drive this input instead.**
+> Use one or the other, never both on the same loop.
 
 #### Sump float loop (isolated, ~9 mA)
 
