@@ -532,6 +532,25 @@ static int16_t tank_switch_pct(uint8_t sw)
 }
 /* SWITCH_PCT_END */
 
+/* Where the water is, in words, for a tank read by switches alone (RWT until
+ * its transducer). Shared by the alert text, the app and the console. */
+static const char *tank_switch_word(const tank_state_t *t)
+{
+    if (t->sw & SW_OVERFLOW) return "overflowing";
+    if (t->sw & SW_DEAD_LOW) return "above dead low";
+    return "below dead low";
+}
+
+/* A tank for alert text: "62%", the switch word, or why there is neither.
+ * Printing pct raw put "RWT -1%" in every plant-start notification. */
+static const char *tank_txt(const tank_state_t *t, bool online, char *buf, size_t n)
+{
+    if (!online)                    return "offline";
+    if (t->pct >= 0)                { snprintf(buf, n, "%d%%", t->pct); return buf; }
+    if (t->sensor == SENSOR_NONE)   return tank_switch_word(t);
+    return "no reading";
+}
+
 /* repeat_ms == 0 keeps the original behaviour: one notification per trip, ever.
  * A non-zero value re-notifies on that interval for as long as the condition
  * holds, and is for the small number of faults that stay true until a person
@@ -828,10 +847,11 @@ static void evaluate_alerts(const hub_state_t *s)
         }
         bool run_too_long = run_start_us != 0 &&
                             (now_us - run_start_us) >= (int64_t)ALERT_RUN_HOLD_MS * 1000;
+        char twt_b[8];
         snprintf(msg, sizeof(msg),
-                 "RO running %d h nonstop, TWT %d%%. Tank-full stop is unreliable - go and look.",
+                 "RO running %d h nonstop, TWT %s. Tank-full stop is unreliable - go and look.",
                  (int)((now_us - (run_start_us ? run_start_us : now_us)) / 3600000000LL),
-                 s->twt.pct);
+                 tank_txt(&s->twt, s->twt_online, twt_b, sizeof(twt_b)));
         alert_eval(&s_al_longrun, run_too_long, msg, ALERT_REPEAT_MS, 1);
     }
 
@@ -844,10 +864,13 @@ static void evaluate_alerts(const hub_state_t *s)
     {
         static bool seen_run = false;
         if (s->rwp_acct_on) seen_run = true;
-        snprintf(msg, sizeof(msg), "RO plant started. RWT %d%%, TWT %d%%.", s->rwt.pct, s->twt.pct);
+        char rwt_b[8], twt_b[8];
+        const char *rwt_t = tank_txt(&s->rwt, s->rwt_online, rwt_b, sizeof(rwt_b));
+        const char *twt_t = tank_txt(&s->twt, s->twt_online, twt_b, sizeof(twt_b));
+        snprintf(msg, sizeof(msg), "RO plant started. RWT %s, TWT %s.", rwt_t, twt_t);
         alert_eval(&s_al_plant_on, s->rwp_acct_on, msg, 0, 3);
-        snprintf(msg, sizeof(msg), "RO plant stopped after %u h %02u min. TWT %d%%.",
-                 (unsigned)(s->rwp_run_s / 3600), (unsigned)(s->rwp_run_s % 3600 / 60), s->twt.pct);
+        snprintf(msg, sizeof(msg), "RO plant stopped after %u h %02u min. TWT %s.",
+                 (unsigned)(s->rwp_run_s / 3600), (unsigned)(s->rwp_run_s % 3600 / 60), twt_t);
         alert_eval(&s_al_plant_off, seen_run && !s->rwp_acct_on, msg, 0, 3);
 
         /* Every start with the drum below its sensor, once per start: judged
@@ -1138,6 +1161,7 @@ static const char *status_word(sensor_status_t s)
         case SENSOR_BLIND:    return "BLIND";
         case SENSOR_NO_ECHO:  return "NO_ECHO";
         case SENSOR_HW_FAULT: return "HW_FAULT";
+        case SENSOR_NONE:     return "SWITCHES";
         default:              return "?";
     }
 }
@@ -1178,11 +1202,15 @@ static void fmt_tank(char *out, size_t n, const tank_state_t *t, bool online, bo
         snprintf(out, n, "%5u mm      %-8s -> %-4s",
                  t->distance_mm, status_word(t->sensor), pct);
     }
+    if (t->sw >> 4) {                    /* fitted / wet, e.g. "sw F/7" = up to high */
+        size_t len = strlen(out);
+        snprintf(out + len, n - len, " sw %X/%X", t->sw >> 4, t->sw & 0x0F);
+    }
 }
 
 static void log_summary(const hub_state_t *s)
 {
-    char rwt[40], twt[40], dos[40];
+    char rwt[48], twt[48], dos[48];
     fmt_tank(rwt, sizeof(rwt), &s->rwt, s->rwt_online, true);
     fmt_tank(twt, sizeof(twt), &s->twt, s->twt_online, true);
     fmt_tank(dos, sizeof(dos), &s->dosing, true, false);
@@ -1364,7 +1392,11 @@ static void read_tank_node(uint8_t addr, tank_state_t *t, bool *online, cal_tank
      * transition - and say which of the three reasons it was. The old message
      * blamed calibration for everything, which sent a whole evening looking at
      * calibration on 2026-09-03 when the reading was inside the blind zone. */
-    if (t->pct < 0 && was >= 0) {
+    if (t->pct < 0 && was >= 0 && t->distance_mm == 0 && (t->sw >> 4)) {
+        ESP_LOGW(TAG, "node 0x%02X has no level: no transducer reading and %s",
+                 addr, t->sensor == SENSOR_NONE ? "only two switches - see the switch state"
+                                                : "the switches disagree");
+    } else if (t->pct < 0 && was >= 0) {
         if (t->quality < MIN_LEVEL_QUALITY) {
             ESP_LOGW(TAG, "node 0x%02X level rejected: %u mm agreed by only q%u, "
                           "minimum is q%u. A sensor with nothing solid in front of "
@@ -1937,6 +1969,12 @@ static void poll_task(void *arg)
          * at one message per 5 s, so that alone drained it - "Out of MQTT
          * Budget. Dropping publish message." within hours, 2026-09-07. */
         if (local.rwt.pct >= 0) report_int(s_dev_tanks, PARAM_RWT_PCT, local.rwt.pct, &last_rwt, 3);
+        /* RWT on two switches has no percentage; this is the app's only view of it. */
+        if (local.rwt_online && local.rwt.sensor == SENSOR_NONE) {
+            static char last_rwt_state[16];
+            report_str(s_dev_tanks, PARAM_RWT_STATE, tank_switch_word(&local.rwt),
+                       last_rwt_state, sizeof(last_rwt_state));
+        }
         if (local.twt.pct >= 0) report_int(s_dev_tanks, PARAM_TWT_PCT, local.twt.pct, &last_twt, 3);
         if (local.dosing.pct >= 0) report_int(s_dev_tanks, PARAM_DOS_PCT, local.dosing.pct, &last_dos, 3);
         if (local.sump_online && local.sump.pct >= 0) report_int(s_dev_tanks, PARAM_SUMP_PCT, local.sump.pct, &last_sump, 3);
@@ -2387,6 +2425,8 @@ static void build_node(esp_rmaker_node_t *node)
                                                       esp_rmaker_bool(false), ESP_RMAKER_UI_TOGGLE));
     esp_rmaker_device_add_param(s_dev_tanks, ro_param(PARAM_SUMP_PCT, "esp.param.water-level",
                                                       esp_rmaker_int(VAL_NO_READING_INT), ESP_RMAKER_UI_TEXT));
+    esp_rmaker_device_add_param(s_dev_tanks, ro_param(PARAM_RWT_STATE, "esp.param.status",
+                                                      esp_rmaker_str("-"), ESP_RMAKER_UI_TEXT));
     esp_rmaker_device_add_param(s_dev_tanks, ro_param(PARAM_RWT_FLOAT, "esp.param.toggle",
                                                       esp_rmaker_bool(false), ESP_RMAKER_UI_TOGGLE));
     esp_rmaker_device_add_param(s_dev_tanks, ro_param(PARAM_RWT_TDS, "esp.param.concentration",

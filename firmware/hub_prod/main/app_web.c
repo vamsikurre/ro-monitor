@@ -126,8 +126,8 @@ static const char *sensor_word(sensor_status_t s)
 static const char *tank_sensor_word(const tank_state_t *t)
 {
     if (t->sensor != SENSOR_NONE) return sensor_word(t->sensor);
-    if (t->sw & SW_OVERFLOW) return "Overflowing";
-    if (t->sw & SW_DEAD_LOW) return "Above dead low";
+    if (t->sw & SW_OVERFLOW) return "Overflowing";       /* capitalised: the dashboard */
+    if (t->sw & SW_DEAD_LOW) return "Above dead low";    /* matches on these exactly */
     return "Below dead low";
 }
 

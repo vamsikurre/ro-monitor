@@ -574,6 +574,7 @@ typedef enum {
 #define PARAM_SUMP_ACT          "Sump Protection Acts"
 
 #define PARAM_RWT_PCT           "Raw Water Level"
+#define PARAM_RWT_STATE         "Raw Water State"   /* switch word while RWT has no transducer */
 #define PARAM_TWT_PCT           "Treated Water Level"
 #define PARAM_TWT_FLOAT         "TWT Float Full"
 #define PARAM_RWT_TDS           "Raw Water TDS"

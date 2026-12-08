@@ -140,9 +140,10 @@ ESP32 Central Hub (RainMaker Node: "RO Plant Monitor - XXXX", MAC-suffixed)
 │   └── Param: Fan Last Run (String, Read-Only)
 ├── Device 3: "Water Tanks" [Type: esp.device.water-tank]
 │   ├── Param: Treated Water Level (Integer, Read-Only, 0..100 %) — primary
-│   ├── Param: Raw Water Level (Integer, Read-Only, 0..100 %)
+│   ├── Param: Raw Water Level (Integer, Read-Only, 0..100 %) — not reported while RWT is read by its two switches alone
+│   ├── Param: Raw Water State (String, Read-Only) — *below dead low* / *above dead low* / *overflowing*, while RWT has no transducer (`WIRING.md` §9.7)
 │   ├── Param: Dosing Level (Integer, Read-Only, 0..100 %)
-│   ├── Param: TWT Float Full (Boolean, Read-Only) — Aster contact, next to the ultrasonic reading of the same tank
+│   ├── Param: TWT Float Full (Boolean, Read-Only) — Aster contact, next to the level-switch reading of the same tank
 │   ├── Param: Sump Level (Integer, Read-Only, 0..100 %) — Node 0x05, ground floor
 │   ├── Param: RWT Float Full (Boolean, Read-Only) — Node 0x06's read of the Astero `TWT FLOTY` terminal (`WIRING.md` §11.4)
 │   ├── Param: Raw Water TDS (Integer, Read-Only)
