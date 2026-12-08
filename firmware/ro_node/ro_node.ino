@@ -4,12 +4,13 @@
  * ONE binary for all three Arduino nodes. The A0/A1 jumpers select the address
  * AND the personality (phase-B spec 4):
  *
- *   0x02  Raw Water Tank      Nano       AJ-SR04M ultrasonic, end of bus (no
+ *   0x02  Raw Water Tank      Nano       four XKC level switches (WIRING.md 9.7),
+ *                                           sump relay on D9 (9.8), end of bus (no
  *                                           terminator, WIRING.md 12.3)
  *                                           (+ optional TDS/DS18B20 pair, 9.5,
  *                                            + optional OPT3004 ambient light, 9.6)
- *   0x03  Treated Water Tank  Nano       AJ-SR04M ultrasonic, or a 4-20 mA
- *                                           submersible transducer if the J-PRESS
+ *   0x03  Treated Water Tank  Nano       four XKC switches on the standpipe (9.7),
+ *                                           + a 4-20 mA transducer if the J-PRESS
  *                                           shunt is on (WIRING.md 9.4)
  *   0x04  Battery Room        Pro Mini   GY-SHT30-D + exhaust fan relay on D9
  *
@@ -34,7 +35,7 @@
 #include <SoftwareSerial.h>
 #include <Wire.h>
 
-#define FW_VERSION       0x0103   // 1.03, reported by CMD_PING
+#define FW_VERSION       0x0104   // 1.04, reported by CMD_PING
 
 // Set to 1 only after confirming the board has an Optiboot-class bootloader.
 // The old ATmegaBOOT bootloader on some Nano clones does not clear WDRF, so a
@@ -52,7 +53,7 @@
 #define PIN_TDS_POWER    5   // TDS board VCC, driven so the probe is not DC-biased 24/7
 #define PIN_TDS_SENSE    A6  // TDS analog out. A6/A7 are analog-ONLY on the Nano, so
                              // spending one here costs nothing that could be used otherwise
-#define PIN_FAN_RELAY    9   // 1-ch relay IN, ACTIVE LOW (0x04 only)
+#define PIN_FAN_RELAY    9   // 1-ch relay IN, ACTIVE LOW (0x04 fan, 0x02 sump)
 #define PIN_LED          13  // Onboard activity LED
 #define PIN_ADDR_0       A0  // Address jumper bit 0
 #define PIN_ADDR_1       A1  // Address jumper bit 1
@@ -193,6 +194,10 @@
 #define BACKSTOP_OFF_DECI_C  370
 #define HUB_SILENT_MS    300000UL // no fan command for 5 min -> backstop takes over
 #define FAULT_VENT_MS    30000UL  // SHT30 dead this long -> ventilate blind
+// 0x02 drives the sump motor's float input instead (WIRING.md 9.8). The hub
+// decides; silence drops the relay, which reads "tank full" at the sump panel.
+// No backstop ever turns it ON: a sump that cannot be watched must not fill.
+#define SUMP_HUB_SILENT_MS 30000UL
 
 #define CYCLE_MS         1000UL   // sensing cadence when the hub is not polling
 #define BUS_QUIET_MS     5000UL   // no poll for this long -> free-run the sensor.
@@ -832,7 +837,7 @@ void handleCommand(uint8_t cmd, const uint8_t *payload, uint8_t len) {
     }
 
     case CMD_SET_FAN_RELAY: {
-      if (!isClimate || len < 1) return;
+      if ((!isClimate && MY_NODE_ID != 0x02) || len < 1) return;
       setFan(payload[0] != 0);
       lastFanCommand = millis();   // hub is alive and in charge; backstop stands down
       out[0] = (uint8_t)(fanOn ? 1 : 0);
@@ -912,13 +917,13 @@ void setup() {
   isClimate  = (MY_NODE_ID == 0x04);
   pressureFitted = !isClimate && (digitalRead(PIN_PRESS_FIT) == LOW);
   swFitted = (MY_NODE_ID == 0x03) ? 0x0F    // all four, on the standpipe
-           : (MY_NODE_ID == 0x02) ? 0x09    // dead low + overflow, on the tank wall
+           : (MY_NODE_ID == 0x02) ? 0x0F    // all four, on the tank wall (fw 1.04)
            : 0;
 
   Serial.println(F("RO MONITOR - RS485 NODE"));
   Serial.print(F("Node ID: 0x0"));
   Serial.print(MY_NODE_ID, HEX);
-  Serial.print(F("  fw 1.03  role: "));
+  Serial.print(F("  fw 1.04  role: "));
 
   switch (MY_NODE_ID) {
     case 0x02:
@@ -974,6 +979,10 @@ void loop() {
 #endif
 
   serviceBus();
+
+  if (MY_NODE_ID == 0x02 && fanOn && millis() - lastFanCommand > SUMP_HUB_SILENT_MS) {
+    setFan(false);   // hub gone quiet: sump stops
+  }
 
   if (measurePending) {
     measurePending = false;

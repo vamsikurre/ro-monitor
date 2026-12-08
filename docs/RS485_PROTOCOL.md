@@ -96,8 +96,15 @@ Requests temperature, humidity, and exhaust fan status from Node `0x04`.
   - `uint8_t fan_relay_state`: `0 = OFF`, `1 = ON`.
   - `uint8_t fault_code`: `0 = OK`, `1 = SHT30 Error`.
 
-### 4.4. `CMD_SET_FAN_RELAY` (`0x07`) - Battery Room Node (0x04)
-Commands the battery room exhaust fan state.
+### 4.4. `CMD_SET_FAN_RELAY` (`0x07`) - Battery Room Node (0x04) and RWT sump relay (0x02)
+Commands the relay on D9: the battery room exhaust fan on 0x04, and since fw 1.04 the
+sump-motor float relay on 0x02 (`WIRING.md` §9.8).
+
+**On 0x02 the rules are different.** The hub sends it every poll cycle while sump
+control is enabled, manually latched, or the relay is on. After **30 s** with no
+command the node drops the relay (de-energised reads "tank full" at the sump panel,
+so the sump stops). There is **no backstop that turns it on**: a sump the hub cannot
+watch must not fill. Everything below is the battery-room fan.
 - **Request Payload (1 Byte):** `uint8_t desired_state` (`0 = Turn OFF`, `1 = Turn ON`).
 - **Response Payload (1 Byte):** `uint8_t current_state` (`0 = OFF`, `1 = ON`).
 

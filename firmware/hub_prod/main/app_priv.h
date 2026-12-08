@@ -188,7 +188,7 @@ extern "C" {
  * fires on a healthy node, which is annoying but visible - unlike the silence it
  * replaces.
  */
-#define NODE_FW_EXPECTED        0x0103
+#define NODE_FW_EXPECTED        0x0104
 
 /* ------------------------------------------------------------------- sensing */
 #define BLIND_ZONE_MM           200
