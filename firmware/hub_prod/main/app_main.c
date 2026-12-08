@@ -502,7 +502,7 @@ static alert_t s_al_bore_start, s_al_bore_phase, s_al_bore_dry, s_al_bore_latch;
 static alert_t s_al_bore_maxrun, s_al_sump_hold, s_al_sump_dry, s_al_sump_cap;
 static alert_t s_al_plant_on, s_al_plant_off;
 static alert_t s_al_short_cycle, s_al_dos_start;
-static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry, s_al_ctl_hold, s_al_sump_hold;
+static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry, s_al_ctl_hold, s_al_sumpc_hold;
 
 /* SWITCH_PCT_BEGIN - lifted and compiled by docs/check_switches.py.
  *
@@ -584,7 +584,7 @@ static bool twt_ctl_step(tctl_t *c, bool enabled, bool online, uint8_t sw,
     if ((s & SW_OVERFLOW) || (online && (sw & (sw >> 4) & SW_OVERFLOW))) {
         c->want_run = false; *why = TCTL_HOLD_OVERFLOW; return false;
     }
-    if ((s >> 4) != 0x0F || !switches_plausible(s)) { *why = TCTL_HOLD_SWITCHES; return false; }
+    if ((s >> 4) != 0x0F || !switches_plausible(s)) { c->want_run = false; *why = TCTL_HOLD_SWITCHES; return false; }
     bool quiet = tctl_quiet(hour, q_start, q_end);
     if (c->want_run) {
         if (s & (quiet ? SW_LOW : SW_HIGH)) c->want_run = false;
@@ -820,7 +820,7 @@ static void evaluate_alerts(const hub_state_t *s)
         hold = s->sump_ctl_why == TCTL_HOLD_OFFLINE || s->sump_ctl_why == TCTL_HOLD_SWITCHES ||
                s->sump_ctl_why == TCTL_HOLD_OVERFLOW;
         snprintf(msg, sizeof(msg), "Sump held off by the hub: %s.", tctl_word(s->sump_ctl_why, false));
-        alert_eval(&s_al_sump_hold, hold, msg, 0, ALERT_LEVEL_CONFIRM);
+        alert_eval(&s_al_sumpc_hold, hold, msg, 0, ALERT_LEVEL_CONFIRM);
     }
 
     if (s->dosing.pct >= 0) {

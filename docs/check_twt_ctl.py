@@ -99,6 +99,13 @@ int main(void) {
     CHECK("dead_high_overflow_holds", !run(&c, 5, 0xFB, 12) && why == TCTL_HOLD_OVERFLOW);
     CHECK("dead_high_no_restart", !run(&c, 5, 0xF3, 12));
 
+    /* Final review #5: a switch-fault hold must end the run, or a dead-dry low
+     * switch short-cycles the motor around the high switch. */
+    c = (tctl_t){0};
+    run(&c, 5, 0xF1, 12); run(&c, 5, 0xF3, 12);
+    CHECK("switch_fault_holds", !run(&c, 5, 0xF5, 12) && why == TCTL_HOLD_SWITCHES);
+    CHECK("switch_fault_no_restart", !run(&c, 5, 0xF3, 12));
+
     c = (tctl_t){0};   /* sump: quiet hours off (start == end) */
     for (int i = 0; i < 5; i++) on = twt_ctl_step(&c, true, true, 0xF1, 23, 0, 0, &why);
     CHECK("sump_starts_low_at_night", on && why == TCTL_FILLING);

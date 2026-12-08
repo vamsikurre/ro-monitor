@@ -95,6 +95,12 @@ def main():
     block = main_c[start:main_c.index('\n}\n', start)]
 
     failures = 0
+    # C merges repeated file-scope "static alert_t x;" into ONE object, so two
+    # alerts reusing a name silently share state and suppress each other.
+    names = re.findall(r'\b(s_al_\w+)\b', ' '.join(re.findall(r'static alert_t ([^;]+);', main_c)))
+    for dup in sorted({n for n in names if names.count(n) > 1}):
+        print('DUPLICATE alert_t %s - two alerts would share one state' % dup)
+        failures += 1
     lits = literals(block)
     for want in REQUIRED:
         if want not in lits:

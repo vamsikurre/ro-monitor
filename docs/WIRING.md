@@ -915,8 +915,11 @@ the RWT node takes the float's place on that wire; the hub decides.
   use: one owner per float input.
 
 **Commissioning:**
-1. Fit the low and high switches (§9.7 table, `D10`/`D11`) and flash node fw 1.04.
-   The dashboard shows all four RWT switches and a step percentage.
+1. **Wire the low and high switches first** (§9.7 table, `D10`/`D11`), then flash node
+   fw 1.04, which assumes all four are there. An unwired `D11` reads "high dry" for
+   ever, so an enabled sump would fill to the **overflow** switch. Before enabling,
+   check on the dashboard that low and high each go wet (water, or a hand on the
+   sensor face).
 2. Fit the relay on `D9`. At the sump panel lift the float wires, land the relay
    contact, meter it, and pick NO/NC so the hub idle reads "full" (sump stays off).
 3. `/cal` Sump **Run**: the sump starts. **Stop**, or Auto with control off: it stays
@@ -924,6 +927,11 @@ the RWT node takes the float's place on that wire; the hub decides.
 4. Enable *Sump control (RWT)*; watch one fill from low to high.
 
 **Bypass, at any time:** lift the relay wires and land the float back on `TWT FLOTY`.
+
+**Residual risks.** The node has no watchdog (`ENABLE_WATCHDOG 0`), so a node that
+*hangs* rather than dies keeps the relay where it was; the I2C timeout closes the one
+known hang (a stuck light-sensor bus). A switch that dies dry at **high** leaves only
+the overflow switch to stop a fill — the same backstop the TWT relies on (§7.3).
 
 ### 9.0. AJ-SR04M Sensor Notes (applies to every ultrasonic node and the hub's dosing sensor)
 

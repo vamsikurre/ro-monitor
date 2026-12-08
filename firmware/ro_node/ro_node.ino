@@ -929,6 +929,9 @@ void setup() {
     case 0x02:
       Serial.println(F("RWT tank (end of bus, NO terminator - WIRING.md 12.3)"));
       Wire.begin();
+      // A stuck I2C line on the roof cable would otherwise hang loop() with the
+      // sump relay ON and the 30 s silence drop never reached (AVR core >= 1.8.3).
+      Wire.setWireTimeout(25000, true);
       lightBegin();
       Serial.print(F("Ambient light: "));
       Serial.println(lightFitted ? F("OPT3004 at 0x45, continuous 800 ms")
