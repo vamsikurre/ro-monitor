@@ -130,8 +130,12 @@ was never built.
 | :--- | :--- | :--- | :--- | :--- |
 | **D2** | `RS485_RX` | XY-485 Module `RXD` | Input | SoftwareSerial RX |
 | **D3** | `RS485_TX` | XY-485 Module `TXD` | Output | SoftwareSerial TX |
-| **D7** | `US_TRIG` | AJ-SR04M Sensor `TRIG` | Output | 10µs trigger pulse |
-| **D8** | `US_ECHO` | AJ-SR04M Sensor `ECHO` | Input | Echo pulse width |
+| **D6** | `SW_DEAD_LOW` | XKC level switch `OUT` (yellow) | Input | HIGH = wet. 10 kΩ pull-down. `0x02` and `0x03` (`WIRING.md` §9.7) |
+| **D7** | `US_TRIG` | — (was AJ-SR04M `TRIG`) | Output | **Unused since 2026-12-08**: no ultrasonic on either tank. Driven LOW; wire nothing |
+| **D8** | `US_ECHO` | — (was AJ-SR04M `ECHO`) | Input | **Unused since 2026-12-08** |
+| **D10** | `SW_LOW` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03` only |
+| **D11** | `SW_HIGH` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x03` only |
+| **D12** | `SW_OVERFLOW` | XKC level switch `OUT` | Input | HIGH = wet. 10 kΩ pull-down. `0x02` and `0x03` |
 | **A0** | `ADDR_SEL0` | Hardware Node Address Bit 0 | Input | `INPUT_PULLUP`: open = 1, GND = 0. `ADDR_MAP` lookup: `WIRING.md` §9.1 |
 | **A1** | `ADDR_SEL1` | Hardware Node Address Bit 1 | Input | `0x02` = A0 GND. `0x03` = A1 GND. `0x04` = both open. Both GND = unassigned |
 | **D13** | `LED_STATUS` | Status / RS485 Activity | Output | Blinks on successful poll |

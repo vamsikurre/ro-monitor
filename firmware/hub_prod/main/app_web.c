@@ -122,6 +122,15 @@ static const char *sensor_word(sensor_status_t s)
     }
 }
 
+/* sensor_word(), but a switch-only tank (SENSOR_NONE) says where the water is. */
+static const char *tank_sensor_word(const tank_state_t *t)
+{
+    if (t->sensor != SENSOR_NONE) return sensor_word(t->sensor);
+    if (t->sw & SW_OVERFLOW) return "Overflowing";
+    if (t->sw & SW_DEAD_LOW) return "Above dead low";
+    return "Below dead low";
+}
+
 static const char *tank_state_word(const tank_state_t *t, bool online)
 {
     /* The node not answering outranks anything its last reading said. Checking
@@ -135,6 +144,11 @@ static const char *tank_state_word(const tank_state_t *t, bool online)
     }
     if (t->sensor == SENSOR_HW_FAULT) {
         return "SENSOR_ERROR";
+    }
+    /* Read by two level switches alone (RWT until its transducer): no percentage,
+     * so no gauge - the sensor word says which side of the switches it is. */
+    if (t->sensor == SENSOR_NONE) {
+        return "SWITCHES";
     }
     /* A tank that answers but cannot produce a level - uncalibrated, or reading
      * outside its calibration - is not ONLINE for display purposes. Showing a
@@ -693,11 +707,11 @@ static esp_err_t telemetry_get(httpd_req_t *req)
         s->sump.pct < 0 ? 0 : s->sump.pct, s->sump.distance_mm,
         sump_state_word(&s->sump, s->sump_configured, s->sump_online), sump_sensor, sump_source,
         s->rwt.pct < 0 ? 0 : s->rwt.pct, s->rwt.distance_mm,
-        tank_state_word(&s->rwt, s->rwt_online), sensor_word(s->rwt.sensor),
+        tank_state_word(&s->rwt, s->rwt_online), tank_sensor_word(&s->rwt),
         s->dosing.pct < 0 ? 0 : s->dosing.pct, s->dosing.distance_mm,
         tank_state_word(&s->dosing, true), sensor_word(s->dosing.sensor),
         s->twt.pct < 0 ? 0 : s->twt.pct, s->twt.distance_mm,
-        tank_state_word(&s->twt, s->twt_online), sensor_word(s->twt.sensor),
+        tank_state_word(&s->twt, s->twt_online), tank_sensor_word(&s->twt),
 
         s->borewell.running ? "true" : "false",
         gf_node_state(s->utility_configured, s->utility_online),

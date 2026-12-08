@@ -777,8 +777,12 @@ Authoritative for the tank nodes; the `#define`s at the top of
 | `D3` | `PIN_RS485_TX` | out | XY-485 `TXD` (SoftwareSerial) | 12 |
 | `D4` | `PIN_WATER_TEMP` | in/out | DS18B20 `DATA` (yellow), **4.7 kΩ pullup to +5 V** | 9.5 |
 | `D5` | `PIN_TDS_POWER` | out | TDS board `VCC` — driven, not tied to +5 V | 9.5.2 |
-| `D7` | `PIN_US_TRIG` | out | AJ-SR04M `TRIG` | 9.0 / 9.3 |
-| `D8` | `PIN_US_ECHO` | in | AJ-SR04M `ECHO` (5 V logic, no divider on a Nano) | 9.0 / 9.3 |
+| `D6` | `PIN_SW_DEAD_LOW` | in | XKC level switch, dead low. 10 kΩ pull-down, HIGH = wet. 0x02 and 0x03 | 9.7 |
+| `D7` | `PIN_US_TRIG` | out | **Unused since 2026-12-08** — no ultrasonic on either tank (unreliable). Still driven LOW by `setup()`: wire nothing to it | 9.0 / 9.3 |
+| `D8` | `PIN_US_ECHO` | in | **Unused since 2026-12-08** (was AJ-SR04M `ECHO`) | 9.0 / 9.3 |
+| `D10` | `PIN_SW_LOW` | in | XKC level switch, low. 10 kΩ pull-down. 0x03 only | 9.7 |
+| `D11` | `PIN_SW_HIGH` | in | XKC level switch, high. 10 kΩ pull-down. 0x03 only | 9.7 |
+| `D12` | `PIN_SW_OVERFLOW` | in | XKC level switch, overflow. 10 kΩ pull-down. 0x02 and 0x03 | 9.7 |
 | `D13` | `PIN_LED` | out | Onboard LED — blinks on each answered poll | — |
 | `A0` | `PIN_ADDR_0` | in, pullup | Address jumper bit 0 → GND or open | 9.1 |
 | `A1` | `PIN_ADDR_1` | in, pullup | Address jumper bit 1 → GND or open | 9.1 |
@@ -788,9 +792,54 @@ Authoritative for the tank nodes; the `#define`s at the top of
 | `5V` | — | — | Buck output. Feeds XY-485, AJ-SR04M, DS18B20 `VDD`, the 4k7 pullup | 2 |
 | `GND` | — | — | Common: buck, every module, both probes, RS485 `GND` conductor | 12.1 |
 
-Free: `D6`, `D9`–`D12`, `A7`. `A4`/`A5` are I2C — the SHT30 on 0x04 (§10) and the
+Free: `A7`. **`D9` is not free**: it is `PIN_FAN_RELAY`, and `setup()` drives it HIGH on *every* node, so nothing may be wired to it on a tank node. `A4`/`A5` are I2C — the SHT30 on 0x04 (§10) and the
 OPT3004 ambient light sensor on 0x02 (§9.6). Nothing on 0x03 uses them yet.
 `D0`/`D1` are the hardware UART and stay a debug port (115200) on every node.
+
+### 9.7. XKC level switches — TWT standpipe (0x03) and RWT wall (0x02)
+
+Decided and field-tested 2026-12-08; design and reasoning in
+`docs/superpowers/specs/2026-12-08-twt-standpipe-level-switches.md`.
+
+**TWT:** the unused bottom outlet feeds an opaque ¾"–1" PVC/CPVC standpipe that
+rises past the overflow lip and is open to air (or turns back into the tank).
+Four **XKC-Y26PNP** are strapped to straight vertical runs: dead low just above
+the outlet, low, high, and overflow ~50 mm under the overflow lip. A tee and ball
+valve at the foot flush silt. XKC sensors cannot see through the concrete wall
+itself — that is why the pipe exists.
+
+**RWT:** two **XKC-Y25-V** on the outside of the plastic wall: dead low and
+overflow. **No ultrasonic on either tank** (unreliable, removed 2026-12-08), so until
+RWT gets its own PR15C transducer the dashboard shows no RWT percentage — the gauge
+is hatched and the chip reads *Below dead low* / *Above dead low* / *Overflowing*
+(tank state `SWITCHES`). The RWT board does **not** have the `J-LOOP`/`J-PRESS`
+provision (§9.4 — only the TWT board was built with it): add the 100 Ω sense
+resistor, RC filter and header before fitting a transducer there.
+
+TDS / water temperature on a switch-read tank are taken only while the dead-low
+switch is wet, so **hang the probes below the dead-low switch height**.
+
+| XKC wire | Cat5e | Node |
+| :--- | :--- | :--- |
+| Brown (+) | Brown + brown-white | **+5 V** buck. Never 9/12 V: the output swings to the supply and goes straight into the Nano |
+| Blue (−) | Blue + blue-white | GND |
+| Yellow, dead low | Orange | `D6` |
+| Yellow, low (TWT) | Orange-white | `D10` |
+| Yellow, high (TWT) | Green | `D11` |
+| Yellow, overflow | Green-white | `D12` |
+| Black (mode) | — | **insulated, floating** (normally open: HIGH = wet). Grounding it inverts the sensor (§13.2) |
+
+A **10 kΩ pull-down** from each input to GND at the node, so a cut wire reads dry.
+Fitted switches are fixed in firmware by address (0x03 = all four, 0x02 = dead low +
+overflow) and reported in `CMD_READ_LEVEL` byte 7 (`RS485_PROTOCOL.md` §4.2).
+
+**Hub behaviour.** With no continuous sensor the TWT level is a step: 0 / 10 / 30 / 97 /
+100 % by highest wet switch (`SW_PCT_*`), so "tank full" and *TWT Last Full* fire at the
+high switch, and the *RO producing nothing* alert is suppressed (a step level sits
+still for hours). Overflow alerts after 3 polls and repeats hourly; dead low alerts
+once. A wet switch above a dry one is reported as implausible and drives no level and
+no alert. When the transducer is fitted (`J-PRESS`), its reading takes over the level
+and the switches remain the overflow / dead-low backstop.
 
 ### 9.0. AJ-SR04M Sensor Notes (applies to every ultrasonic node and the hub's dosing sensor)
 
@@ -1067,6 +1116,8 @@ On paper this is the easiest tank: a large flat surface, walls far from the beam
 
 The arithmetic rules it out. The beam is ~45° total, so its radius grows ~0.41 m per metre of depth. A transducer 100 mm from a wall has that wall inside its beam from **0.24 m down**, and from there on the wall answers at a fixed ~260 mm regardless of where the water is. The tank reads permanently near-full — and *stably*, with quality at 100 and no jitter, so nothing in the telemetry looks wrong. A confidently wrong treated-water level is worse than no reading at all.
 
+> **Decided 2026-12-08: TWT is read by four XKC-Y26 switches on an external standpipe (§9.7), with the pressure transducer below to follow as the continuous reading once a plumber can fit it.** The ultrasonic is gone from 0x03.
+
 Three ways out, in cost order:
 
 1. **Core a new penetration away from the wall.** Clearance must exceed `0.41 × (depth from transducer to the lowest working surface)` — for a 1.5 m drop, **≥ 0.6 m from any wall**. Cheapest in parts, most invasive in a concrete roof slab.
@@ -1076,6 +1127,13 @@ Three ways out, in cost order:
 **This reorders the procurement question in spec §7.1.** The sump has an open manhole and can take a stilling well with a sensor already owned; TWT cannot. If exactly one pressure transducer is bought, the evidence points at TWT for it, not the sump.
 
 #### If the TWT transducer is fitted — three requirements
+
+> **Does not apply to the PR15C chosen 2026-12-08.** That is a G1/4 pipe-mount
+> transducer on the tank outlet, outside the node box, with a plain 2-core cable and
+> no vent tube, so the box seals normally. It references atmosphere at its own cable
+> end: keep that end dry and never seal it with heat-shrink, sealant or paint. If its
+> datasheet says *sealed* gauge rather than vented, weather moves the reading
+> instead (±1 kPa of barometric swing ≈ ±100 mm).
 
 **1. The enclosure above the tank must breathe.** The node box on the tank roof is planned airtight, and a gauge transducer references atmosphere through a vent tube running inside its cable. Terminate that tube in a sealed box and its reference becomes a fixed volume of air in the sun:
 

@@ -172,6 +172,7 @@ static void diff_events(const hub_state_t *was, const hub_state_t *now)
 static bool no_production_now(const hub_state_t *s)
 {
     if (!s->hpp.running || !s->twt_online || s->twt.pct < 0) return false;
+    if (s->twt.sw_level) return false;   /* a step level sits still for hours between switches */
     if (s->twt.pct >= ALERT_TANK_FULL_PCT - NOPROD_RISE_PCT) return false;   /* full: nowhere to rise */
     uint16_t n = history_count();
     if (n < NOPROD_WINDOW_MIN) return false;
@@ -501,6 +502,35 @@ static alert_t s_al_bore_start, s_al_bore_phase, s_al_bore_dry, s_al_bore_latch;
 static alert_t s_al_bore_maxrun, s_al_sump_hold, s_al_sump_dry, s_al_sump_cap;
 static alert_t s_al_plant_on, s_al_plant_off;
 static alert_t s_al_short_cycle, s_al_dos_start;
+static alert_t s_al_twt_over, s_al_twt_dry, s_al_rwt_over, s_al_rwt_dry;
+
+/* SWITCH_PCT_BEGIN - lifted and compiled by docs/check_switches.py.
+ *
+ * Tank-node level switches, CMD_READ_LEVEL byte 7: high nibble = fitted,
+ * low nibble = wet, bit 0 dead low .. bit 3 overflow (SW_*). Water fills from
+ * the bottom, so a wet switch above a dry FITTED one is a wiring or sensor
+ * fault, not a level. */
+static bool switches_plausible(uint8_t sw)
+{
+    uint8_t fitted = sw >> 4, wet = sw & fitted;
+    for (int i = 1; i < 4; i++) {
+        if ((wet & (1 << i)) && (fitted & ((1 << i) - 1) & ~wet)) return false;
+    }
+    return true;
+}
+
+/* Step level from the switches, -1 if there is none: needs all four fitted. */
+static int16_t tank_switch_pct(uint8_t sw)
+{
+    static const int16_t step[4] = { SW_PCT_DEAD_LOW, SW_PCT_LOW, SW_PCT_HIGH, SW_PCT_OVERFLOW };
+    if ((sw >> 4) != 0x0F || !switches_plausible(sw)) return -1;
+    int16_t pct = 0;
+    for (int i = 0; i < 4; i++) {
+        if (sw & (1 << i)) pct = step[i];
+    }
+    return pct;
+}
+/* SWITCH_PCT_END */
 
 /* repeat_ms == 0 keeps the original behaviour: one notification per trip, ever.
  * A non-zero value re-notifies on that interval for as long as the condition
@@ -623,6 +653,21 @@ static bool hpp_short_cycling(bool running, int64_t now_us)
 }
 /* SHORT_CYCLE_END */
 
+/* Overflow and dead low come straight from the switch, whatever the continuous
+ * sensor says: the switches are its backstop. Implausible switches raise neither -
+ * read_tank_node() logs them instead. */
+static void tank_switch_alerts(const tank_state_t *t, bool online, const char *name,
+                               alert_t *over, alert_t *dry)
+{
+    char msg[96];
+    uint8_t fitted = (online && switches_plausible(t->sw)) ? (t->sw >> 4) : 0;
+    snprintf(msg, sizeof(msg), "%s water tank OVERFLOWING: water at the overflow switch.", name);
+    alert_eval(over, (fitted & SW_OVERFLOW) && (t->sw & SW_OVERFLOW), msg,
+               ALERT_REPEAT_MS, ALERT_OVERFLOW_CONFIRM);
+    snprintf(msg, sizeof(msg), "%s water tank nearly empty: below the dead-low switch.", name);
+    alert_eval(dry, (fitted & SW_DEAD_LOW) && !(t->sw & SW_DEAD_LOW), msg, 0, ALERT_LEVEL_CONFIRM);
+}
+
 static void evaluate_alerts(const hub_state_t *s)
 {
     char msg[128];
@@ -640,6 +685,9 @@ static void evaluate_alerts(const hub_state_t *s)
         snprintf(msg, sizeof(msg), "Raw water tank full (%d%%). Check the float and the sump motor.", s->rwt.pct);
         alert_eval(&s_al_rwt_full, full, msg, 0, ALERT_LEVEL_CONFIRM);
     }
+
+    tank_switch_alerts(&s->twt, s->twt_online, "Treated", &s_al_twt_over, &s_al_twt_dry);
+    tank_switch_alerts(&s->rwt, s->rwt_online, "Raw", &s_al_rwt_over, &s_al_rwt_dry);
 
     if (s->dosing.pct >= 0) {
         bool low = s->dosing.pct < ALERT_DOSING_LOW_PCT;
@@ -1273,6 +1321,14 @@ static void read_tank_node(uint8_t addr, tank_state_t *t, bool *online, cal_tank
     t->sensor      = (sensor_status_t)p[6];
     t->last_ok_us  = esp_timer_get_time();
 
+    uint8_t was_sw = t->sw;
+    t->sw = p[7];                        /* 0 from a node older than 1.03: nothing fitted */
+    if (!switches_plausible(t->sw) && switches_plausible(was_sw)) {
+        ESP_LOGW(TAG, "node 0x%02X level switches impossible: fitted 0x%X wet 0x%X - a wet "
+                      "switch above a dry one. Check the wiring, the black mode wire and "
+                      "water on the outside of the pipe", addr, t->sw >> 4, t->sw & 0x0F);
+    }
+
     const cal_tank_cfg_t *c = cal_tank(which);
     uint8_t pct = levelPercent(t->distance_mm, c->full_mm, c->empty_mm);
 
@@ -1281,6 +1337,23 @@ static void read_tank_node(uint8_t addr, tank_state_t *t, bool *online, cal_tank
      * reading nobody can reproduce is not a level, whatever it converts to. */
     if (pct != 255 && t->quality < MIN_LEVEL_QUALITY) {
         pct = 255;
+    }
+
+    /* The switches stand in only when nothing continuous gave a level: TWT
+     * before its transducer is plumbed, or that transducer failing. A failing
+     * transducer keeps its fault status so the dashboard still says so. */
+    t->sw_level = false;
+    if (pct == 255) {
+        int16_t sp = tank_switch_pct(t->sw);
+        if (sp >= 0) {
+            pct = (uint8_t)sp;
+            t->sw_level = true;
+            if (t->sensor == SENSOR_NONE) t->sensor = SENSOR_OK;
+        }
+    }
+    /* Switches only, but none fitted or they contradict each other: a fault. */
+    if (t->sensor == SENSOR_NONE && (!(t->sw >> 4) || !switches_plausible(t->sw))) {
+        t->sensor = SENSOR_HW_FAULT;
     }
 
     int16_t was = t->pct;
@@ -1659,7 +1732,9 @@ static void poll_task(void *arg)
              * probe is under water; otherwise HOLD the last good pair and let the
              * page show its age. An offline node holds too: the water has not
              * changed because the bus dropped. */
-            #define WQ_SUBMERGED(t, c) ((t).pct >= 0 && (t).pct >= (int16_t)cal_tank(c)->tds_min_pct)
+            /* A switch-read tank: the probe hangs below the dead-low switch, so dead
+             * low wet means it is under water. Otherwise the calibrated level. */
+            #define WQ_SUBMERGED(t, c) (((t).sw_level || (t).sensor == SENSOR_NONE)                 ? ((t).sw & ((t).sw >> 4) & SW_DEAD_LOW) != 0                 : ((t).pct >= 0 && (t).pct >= (int16_t)cal_tank(c)->tds_min_pct))
             if (local.rwt_online && WQ_SUBMERGED(local.rwt, CAL_TANK_RWT)) {
                 read_water_quality(NODE_ADDR_RWT, &local.rwt_wq, CAL_TANK_RWT);
                 local.rwt_wq.live = local.rwt_wq.fitted;

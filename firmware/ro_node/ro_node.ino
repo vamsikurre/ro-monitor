@@ -34,7 +34,7 @@
 #include <SoftwareSerial.h>
 #include <Wire.h>
 
-#define FW_VERSION       0x0102   // 1.02, reported by CMD_PING
+#define FW_VERSION       0x0103   // 1.03, reported by CMD_PING
 
 // Set to 1 only after confirming the board has an Optiboot-class bootloader.
 // The old ATmegaBOOT bootloader on some Nano clones does not clear WDRF, so a
@@ -56,6 +56,14 @@
 #define PIN_LED          13  // Onboard activity LED
 #define PIN_ADDR_0       A0  // Address jumper bit 0
 #define PIN_ADDR_1       A1  // Address jumper bit 1
+// XKC capacitive level switches, PNP/voltage out on 5 V, 10k pull-down each: HIGH = wet.
+// Not D9: that is PIN_FAN_RELAY and setup() drives it on every node.
+#define PIN_SW_DEAD_LOW  6
+#define PIN_SW_LOW       10
+#define PIN_SW_HIGH      11
+#define PIN_SW_OVERFLOW  12
+
+#define SENSOR_NONE      5   // sensor_status: no continuous level sensor, switches only
 
 #define SHT30_I2C_ADDR   0x44
 #define OPT3004_I2C_ADDR 0x45   // 7Semi breakout default. Not 0x44: the SHT30 lives on the
@@ -219,6 +227,7 @@ static const uint8_t ADDR_MAP[4] = {
 uint8_t  MY_NODE_ID  = 0x00;
 bool     isClimate   = false;   // 0x04 runs the climate personality
 bool     pressureFitted = false; // A3 jumpered: level comes from the 4-20 mA loop
+uint8_t  swFitted    = 0;       // level switches wired on this node, bit0 dead low .. bit3 overflow
 
 #if US_DEBUG
 unsigned long firstEchoUs = 0;  // width of the FIRST pulse this ping, 0 = none completed
@@ -404,8 +413,25 @@ static void usDebugLine() {
 }
 #endif
 
+// Wet bits of the switches this node has fitted. A cut wire reads dry (pull-down).
+uint8_t readSwitches() {
+  uint8_t wet = (uint8_t)((digitalRead(PIN_SW_DEAD_LOW) == HIGH)
+                        | ((digitalRead(PIN_SW_LOW)      == HIGH) << 1)
+                        | ((digitalRead(PIN_SW_HIGH)     == HIGH) << 2)
+                        | ((digitalRead(PIN_SW_OVERFLOW) == HIGH) << 3));
+  return wet & swFitted;
+}
+
 void sampleTank() {
-  rawMM = pressureFitted ? readPressureOnce() : pingOnce();
+  // No ultrasonic on either tank since 2026-12-08 (unreliable). Without a transducer
+  // there is nothing continuous to read: the switches are the level.
+  if (!pressureFitted) {
+    rawMM = medianMM = 0;
+    quality = 0;
+    sensorStatus = SENSOR_NONE;
+    return;
+  }
+  rawMM = readPressureOnce();
   window[windowNext] = rawMM;
   windowNext = (uint8_t)((windowNext + 1) % WINDOW);
   if (windowCount < WINDOW) windowCount++;
@@ -771,7 +797,7 @@ void handleCommand(uint8_t cmd, const uint8_t *payload, uint8_t len) {
       out[4] = 255;                          // level % is the hub's job, not ours
       out[5] = quality;
       out[6] = sensorStatus;
-      out[7] = 0;                            // reserved
+      out[7] = (uint8_t)((swFitted << 4) | readSwitches()); // hi nibble fitted, lo wet
       out[8] = (uint8_t)(uptime >> 8);    out[9] = (uint8_t)(uptime & 0xFF);
       sendFrame(cmd, out, 10);
       break;
@@ -885,11 +911,14 @@ void setup() {
   MY_NODE_ID = readNodeAddress();
   isClimate  = (MY_NODE_ID == 0x04);
   pressureFitted = !isClimate && (digitalRead(PIN_PRESS_FIT) == LOW);
+  swFitted = (MY_NODE_ID == 0x03) ? 0x0F    // all four, on the standpipe
+           : (MY_NODE_ID == 0x02) ? 0x09    // dead low + overflow, on the tank wall
+           : 0;
 
   Serial.println(F("RO MONITOR - RS485 NODE"));
   Serial.print(F("Node ID: 0x0"));
   Serial.print(MY_NODE_ID, HEX);
-  Serial.print(F("  fw 1.02  role: "));
+  Serial.print(F("  fw 1.03  role: "));
 
   switch (MY_NODE_ID) {
     case 0x02:
@@ -923,8 +952,10 @@ void setup() {
       Serial.print(PRESS_RANGE_MM);
       Serial.println(F(" mm full scale"));
     } else {
-      Serial.println(F("AJ-SR04M ultrasonic on D7/D8"));
+      Serial.println(F("level switches only"));
     }
+    Serial.print(F("Level switches fitted: 0x"));
+    Serial.println(swFitted, HEX);
     Serial.print(F("Water quality: "));
     Serial.println(owReset() ? F("DS18B20 present, TDS enabled")
                              : F("no DS18B20 - TDS and water temp not reported"));
@@ -976,6 +1007,8 @@ void loop() {
       Serial.print(medianMM);
       Serial.print(pressureFitted ? F(" mm(P) q=") : F(" mm  q="));
       Serial.print(quality);
+      Serial.print(F("  sw 0x"));
+      Serial.print(readSwitches(), HEX);
       if (wqStatus == 0) {
         Serial.print(F("  TDS "));
         Serial.print(tdsMV);

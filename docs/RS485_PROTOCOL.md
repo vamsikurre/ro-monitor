@@ -84,7 +84,7 @@ Requests processed, filtered water level and telemetry from tank nodes (`0x02`, 
   - `uint8_t level_percent`: **Always `255` from a node.** Tank geometry is hub-side calibration, not node firmware — a node has no idea how tall its tank is, and re-scaling a tank must not mean climbing to a roof with a laptop. The hub scales `distance_mm` against per-tank full/empty values held in its NVS and editable over its calibration AP. The byte stays in the frame so the layout is fixed; any other value means a node running old firmware.
   - `uint8_t signal_quality`: Quality indicator ($0$ to $100\%$, based on echo stability).
   - `uint8_t sensor_status`: Bitfield ($0 = \text{OK}$, $1 = \text{Blind Zone Overflow}$, $2 = \text{Echo Timeout}$, $3 = \text{Hardware Fault}$).
-  - `uint8_t reserved`: Reserved byte.
+  - `uint8_t level_switches` (fw 1.03; was reserved, 0 from older nodes): high nibble = switches **fitted**, low nibble = switches **wet**. Bit 0 dead low, 1 low, 2 high, 3 overflow. `0x03` reports fitted `0xF`, `0x02` `0x9` (`WIRING.md` §9.7). Fitted is fixed by node address in firmware; an unfitted bit is always 0. `sensor_status` **5** = no continuous sensor (TWT on switches alone; `distance_mm` is then 0).
   - `uint16_t node_uptime_s`: Slave uptime in seconds.
 
 ### 4.3. `CMD_READ_CLIMATE` (`0x06`) - Battery Room Node (0x04)

@@ -78,7 +78,7 @@ REQUIRED = [
 
 # The tank state vocabulary the dashboard branches on. A fifth value would fall
 # through every branch and render a tank with no liquid and no explanation.
-TANK_STATES = {'ONLINE', 'STALE', 'OFFLINE', 'SENSOR_ERROR'}
+TANK_STATES = {'ONLINE', 'STALE', 'OFFLINE', 'SENSOR_ERROR', 'SWITCHES'}
 
 # Plausible filler per conversion. The values only have to be the right JSON
 # shape - this checks structure, not arithmetic.

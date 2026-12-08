@@ -785,7 +785,7 @@ function vessel({ w, h, shape, fluid, pct, state, id, stretch, corner }) {
   svg.appendChild(el("path", { d: silhouette, fill: "var(--panel)" }));
 
   const body = el("g", { "clip-path": `url(#${cid})` });
-  if (state === "OFFLINE" || state === "SENSOR_ERROR") {
+  if (state === "OFFLINE" || state === "SENSOR_ERROR" || state === "SWITCHES") {
     body.appendChild(el("rect", { x: 0, y: 0, width: w, height: h, fill: `url(#hatch-${id})` }));
   } else {
     const level = el("g", { class: "lvl" });
@@ -1132,6 +1132,9 @@ function sidePort(cell, id, frac) {
 /* The dosing drum has a point sensor (WIRING.md 13.2), not a level: liquid is
    above it or below it, so it shows OK / LOW and never a percentage. */
 const dosLow = t => t.state === "ONLINE" && t.sensor === "Below sensor";
+/* SWITCHES: a tank read by two level switches - no gauge, the chip says where the water is. */
+const tankDead = t => t.state === "OFFLINE" || t.state === "SENSOR_ERROR" || t.state === "SWITCHES";
+const swKind = t => t.sensor === "Above dead low" ? "on" : "fault";
 function tankText(id, t) {
   if (id !== "dos") return { pct: `${t.pct.toFixed(0)}<small>% full</small>`, sub: `${t.distance_mm} mm` };
   return dosLow(t) ? { pct: "LOW<small>refill</small>", sub: "below sensor" }
@@ -1149,7 +1152,7 @@ function tankUnit(t, cfg) {
   if (cfg.portx !== undefined) g.dataset.portx = cfg.portx;
   g.appendChild(vessel({ ...cfg, pct: t.pct, state: t.state }));
   v.appendChild(g);
-  const dead = t.state === "OFFLINE" || t.state === "SENSOR_ERROR";
+  const dead = tankDead(t);
   if (dead) {
     const pn = node("pct");
     pn.appendChild(txt("nodata", "NO DATA"));
@@ -1186,6 +1189,7 @@ function tankUnit(t, cfg) {
   let label = t.state, kind = "fault";
   if (t.state === "ONLINE") { label = t.sensor === "OK" ? "Reading" : t.sensor; kind = t.sensor === "OK" ? "on" : dosLow(t) ? "fault" : "warn"; }
   else if (t.state === "STALE") { kind = "warn"; }
+  else if (t.state === "SWITCHES") { label = t.sensor; kind = swKind(t); }
   cap.appendChild(chip(label, kind));
   u.appendChild(cap);
   return u;
@@ -1747,7 +1751,7 @@ const TANK_SRC = { rwt: "rwt", twt: "twt", dos: "dosing", sump: "sump" };
 const PUMP_SRC = { rwp: "rwp", hpp: "hpp", smotor: "sump_motor", bore: "borewell" };
 
 function structSig(s) {
-  const tank = o => (o.state === "OFFLINE" || o.state === "SENSOR_ERROR") ? "1" : "0";
+  const tank = o => tankDead(o) ? "1" : "0";
   const mach = o => (o.state && o.state !== "ONLINE") ? "1" : "0";
   return (window.matchMedia("(max-width:900px)").matches ? "n" : "w")
     + Object.values(TANK_SRC).map(k => tank(s.tanks[k])).join("")
@@ -1783,7 +1787,7 @@ function updatePlant(s) {
   Object.entries(TANK_SRC).forEach(([id, key]) => {
     const t = s.tanks[key], u = document.querySelector(`[data-u="${id}"]`);
     if (!u) return;
-    const dead = t.state === "OFFLINE" || t.state === "SENSOR_ERROR";
+    const dead = tankDead(t);
     if (!dead) setLevel(id, t.pct);
     const pctEl = u.querySelector(".pct");
     if (pctEl && !dead) pctEl.innerHTML = tankText(id, t).pct;
@@ -1801,6 +1805,7 @@ function updatePlant(s) {
       let label = t.state, kind = "fault";
       if (t.state === "ONLINE") { label = t.sensor === "OK" ? "Reading" : t.sensor; kind = t.sensor === "OK" ? "on" : dosLow(t) ? "fault" : "warn"; }
       else if (t.state === "STALE") { kind = "warn"; }
+      else if (t.state === "SWITCHES") { label = t.sensor; kind = swKind(t); }
       c.textContent = label;
       c.className = "chip " + kind;
     }

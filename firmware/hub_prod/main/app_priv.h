@@ -189,7 +189,7 @@ extern "C" {
  * fires on a healthy node, which is annoying but visible - unlike the silence it
  * replaces.
  */
-#define NODE_FW_EXPECTED        0x0102
+#define NODE_FW_EXPECTED        0x0103
 
 /* ------------------------------------------------------------------- sensing */
 #define BLIND_ZONE_MM           200
@@ -365,6 +365,20 @@ typedef enum {
 /* Cycles the dosing point sensor must disagree before its state flips. */
 #define DOS_FLIP_CYCLES         5
 #define ALERT_HYST_PCT          5
+/* XKC level switches on the tank nodes (spec 2026-12-08-twt-standpipe-level-switches).
+ * Bits of CMD_READ_LEVEL byte 7; the high nibble says which are fitted. */
+#define SW_DEAD_LOW             0x01
+#define SW_LOW                  0x02
+#define SW_HIGH                 0x04
+#define SW_OVERFLOW             0x08
+/* The level a switch-only tank reports, by highest wet switch. HIGH sits above
+ * ALERT_TANK_FULL_PCT so "tank full" and Last Full fire at the high switch. */
+#define SW_PCT_DEAD_LOW         10
+#define SW_PCT_LOW              30
+#define SW_PCT_HIGH             97
+#define SW_PCT_OVERFLOW         100
+/* Overflow is water on the roof: believe it in 3 polls, not ALERT_LEVEL_CONFIRM. */
+#define ALERT_OVERFLOW_CONFIRM  3
 /* Consecutive cycles a level condition must hold before it is believed. At
  * POLL_CYCLE_MS that is about a minute - invisible against a tank that drains
  * over days, and longer than any flapping sensor stays on one side of a
@@ -633,6 +647,7 @@ typedef enum {
     SENSOR_NO_ECHO   = 2,
     SENSOR_HW_FAULT  = 3,
     SENSOR_BELOW     = 4,   /* hub only: dosing drum is under its point sensor */
+    SENSOR_NONE      = 5,   /* node has no continuous sensor; level is from switches */
 } sensor_status_t;
 
 typedef enum {
@@ -661,6 +676,8 @@ typedef struct {
     int16_t         pct;           /* -1 = not computable (uncalibrated or out of range) */
     uint8_t         quality;       /* 0..100, RS485 nodes only */
     sensor_status_t sensor;
+    uint8_t         sw;            /* CMD_READ_LEVEL byte 7: hi nibble fitted, lo wet (SW_*) */
+    bool            sw_level;      /* pct is a switch step, not a measurement */
     int64_t         last_ok_us;
 } tank_state_t;
 
