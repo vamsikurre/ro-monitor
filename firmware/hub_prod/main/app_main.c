@@ -594,6 +594,13 @@ static bool twt_ctl_step(tctl_t *c, bool enabled, bool online, uint8_t sw,
     *why = c->want_run ? TCTL_FILLING : quiet ? TCTL_QUIET : TCTL_IDLE;
     return c->want_run;
 }
+/* Manual RUN needs the overflow switch to be readable: a silent node (same
+ * poll tolerance as auto) cancels it like a wet, fitted overflow switch does. */
+static bool man_run_cancel(uint8_t *miss, bool online, uint8_t sw)
+{
+    *miss = online ? 0 : (*miss < 255 ? *miss + 1 : 255);
+    return *miss >= TWT_CTL_DEBOUNCE_POLLS || (online && (sw & (sw >> 4) & SW_OVERFLOW));
+}
 /* TWT_CTL_END */
 
 static tctl_t s_tctl;
@@ -617,7 +624,7 @@ const char *tctl_word(uint8_t why, bool quiet)
         case TCTL_FILLING:       return quiet ? "filling to low" : "filling to high";
         case TCTL_IDLE:          return "idle";
         case TCTL_QUIET:         return "holding: quiet hours";
-        case TCTL_HOLD_OFFLINE:  return "holding: TWT offline";
+        case TCTL_HOLD_OFFLINE:  return "holding: node offline";
         case TCTL_HOLD_SWITCHES: return "holding: switches fault";
         case TCTL_HOLD_OVERFLOW: return "holding: OVERFLOW";
         case TCTL_MANUAL_RUN:    return "manual: run";
@@ -953,7 +960,7 @@ static void evaluate_alerts(const hub_state_t *s)
                             (now_us - run_start_us) >= (int64_t)ALERT_RUN_HOLD_MS * 1000;
         char twt_b[8];
         snprintf(msg, sizeof(msg),
-                 "RO running %d h nonstop, TWT %s. Tank-full stop is unreliable - go and look.",
+                 "RO running %d h nonstop, TWT %s. Check the TWT switches and /cal Relay 1.",
                  (int)((now_us - (run_start_us ? run_start_us : now_us)) / 3600000000LL),
                  tank_txt(&s->twt, s->twt_online, twt_b, sizeof(twt_b)));
         alert_eval(&s_al_longrun, run_too_long, msg, ALERT_REPEAT_MS, 1);
@@ -1878,13 +1885,9 @@ static void poll_task(void *arg)
             tctl_why_t why;
             bool on = twt_ctl_step(&s_tctl, cal_twtc_enabled(), local.twt_online, local.twt.sw,
                                    hour, cal_twtc_quiet_start(), cal_twtc_quiet_end(), &why);
-            /* Manual RUN needs the overflow switch to be readable: a silent TWT node
-             * (same 5-poll tolerance as auto) cancels it like a wet overflow does. */
             static uint8_t man_miss;
-            man_miss = local.twt_online ? 0 : (man_miss < 255 ? man_miss + 1 : 255);
-            if (s_relay_man[0] == RELAY_MAN_ON &&
-                (man_miss >= TWT_CTL_DEBOUNCE_POLLS ||
-                 (local.twt_online && (local.twt.sw & (local.twt.sw >> 4) & SW_OVERFLOW)))) {
+            if (man_run_cancel(&man_miss, local.twt_online, local.twt.sw) &&
+                s_relay_man[0] == RELAY_MAN_ON) {
                 s_relay_man[0] = RELAY_MAN_AUTO;
                 ESP_LOGW(TAG, "RELAY 1 manual RUN cancelled: %s",
                          man_miss ? "TWT node offline" : "TWT overflow switch wet");

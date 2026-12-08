@@ -99,6 +99,20 @@ int main(void) {
     CHECK("dead_high_overflow_holds", !run(&c, 5, 0xFB, 12) && why == TCTL_HOLD_OVERFLOW);
     CHECK("dead_high_no_restart", !run(&c, 5, 0xF3, 12));
 
+    c = (tctl_t){0};   /* sump: quiet hours off (start == end) */
+    for (int i = 0; i < 5; i++) on = twt_ctl_step(&c, true, true, 0xF1, 23, 0, 0, &why);
+    CHECK("sump_starts_low_at_night", on && why == TCTL_FILLING);
+    c = (tctl_t){0};
+    for (int i = 0; i < 5; i++) on = twt_ctl_step(&c, true, true, 0x91, 12, 0, 0, &why);
+    CHECK("sump_two_switches_holds", !on && why == TCTL_HOLD_SWITCHES);
+    uint8_t miss = 0; bool cx = false;
+    for (int i = 0; i < 4; i++) cx = man_run_cancel(&miss, false, 0);
+    CHECK("man_cancel_not_at_4_misses", !cx);
+    CHECK("man_cancel_at_5_misses", man_run_cancel(&miss, false, 0));
+    CHECK("man_cancel_online_resets", !man_run_cancel(&miss, true, 0xF3) && miss == 0);
+    CHECK("man_cancel_overflow_wet", man_run_cancel(&miss, true, 0xFF));
+    CHECK("man_cancel_overflow_unfitted_ignored", !man_run_cancel(&miss, true, 0x78));
+
     CHECK("quiet_wrap", tctl_quiet(23, 22, 6) && tctl_quiet(3, 22, 6) &&
                         !tctl_quiet(6, 22, 6) && !tctl_quiet(12, 22, 6) &&
                         !tctl_quiet(21, 22, 6) && !tctl_quiet(3, 5, 5) &&
