@@ -1878,10 +1878,16 @@ static void poll_task(void *arg)
             tctl_why_t why;
             bool on = twt_ctl_step(&s_tctl, cal_twtc_enabled(), local.twt_online, local.twt.sw,
                                    hour, cal_twtc_quiet_start(), cal_twtc_quiet_end(), &why);
-            if (s_relay_man[0] == RELAY_MAN_ON && local.twt_online &&
-                (local.twt.sw & (local.twt.sw >> 4) & SW_OVERFLOW)) {
+            /* Manual RUN needs the overflow switch to be readable: a silent TWT node
+             * (same 5-poll tolerance as auto) cancels it like a wet overflow does. */
+            static uint8_t man_miss;
+            man_miss = local.twt_online ? 0 : (man_miss < 255 ? man_miss + 1 : 255);
+            if (s_relay_man[0] == RELAY_MAN_ON &&
+                (man_miss >= TWT_CTL_DEBOUNCE_POLLS ||
+                 (local.twt_online && (local.twt.sw & (local.twt.sw >> 4) & SW_OVERFLOW)))) {
                 s_relay_man[0] = RELAY_MAN_AUTO;
-                ESP_LOGW(TAG, "RELAY 1 manual RUN cancelled: TWT overflow switch wet");
+                ESP_LOGW(TAG, "RELAY 1 manual RUN cancelled: %s",
+                         man_miss ? "TWT node offline" : "TWT overflow switch wet");
             }
             if (s_relay_man[0] != RELAY_MAN_AUTO) {
                 on = s_relay_man[0] == RELAY_MAN_ON;

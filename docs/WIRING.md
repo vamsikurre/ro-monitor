@@ -611,7 +611,8 @@ Auto / Run / Stop) that **latch** until changed; a hub reboot returns every rela
 Auto. Relays 2–4 energised are the *fault* state on their lines, so On stops the
 plant until somebody sets it back to Auto. Relay 1 is the RO run permit (§7.3):
 Run lets the plant make water whatever the level or the hour, Stop holds it, and a
-wet TWT overflow switch cancels Run back to Auto. Listen for the click and meter
+wet TWT overflow switch, or the TWT node offline for ~10 s, cancels Run back to Auto.
+Listen for the click and meter
 the contact. The battery-room fan is no longer on this panel: use Fan Mode in the
 app.
 

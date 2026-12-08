@@ -1506,7 +1506,7 @@ static esp_err_t cal_get(httpd_req_t *req)
         "<p><small>Buttons <b>latch</b> until changed; a hub reboot returns every relay to "
         "Auto. <b>Relay 1</b> is the RO run permit (COM/NO on TWT FLOTY, WIRING.md &sect;7.3): "
         "Auto = level control, Run = plant may run whatever the level or the hour, Stop = "
-        "plant held. A wet TWT overflow switch cancels Run back to Auto. <b>Relays 2&ndash;4</b> "
+        "plant held. A wet TWT overflow switch, or the TWT node offline ~10 s, cancels Run back to Auto. <b>Relays 2&ndash;4</b> "
         "energised tell the Aster RWT empty / dosing low / the spare fault (&sect;7.2), which "
         "stops the plant; Auto = released. The battery fan is under Fan Mode in the app."
         "</small></p></fieldset>");
