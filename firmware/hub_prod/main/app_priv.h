@@ -381,6 +381,9 @@ typedef enum {
 #define ALERT_OVERFLOW_CONFIRM  3
 /* Hub TWT control: a switch edge counts after this many polls (~10 s). */
 #define TWT_CTL_DEBOUNCE_POLLS  5
+/* Poll loop silent this long -> the guard timer drops Relay 1. A cycle can take
+ * ~7 s (POLL_CYCLE_MS note), so this is several missed cycles, not a slow one. */
+#define TWT_CTL_STALL_MS        30000
 /* The hub control state in words, for /cal, the dashboard, the app and alerts. */
 const char *tctl_word(uint8_t why, bool quiet);
 /* Consecutive cycles a level condition must hold before it is believed. At

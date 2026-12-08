@@ -65,7 +65,10 @@ int main(void) {
     run(&c, 1, 0xF7, 12);
     CHECK("blip_ignored", run(&c, 5, 0xF3, 12));
 
-    for (int i = 0; i < 3; i++) on = twt_ctl_step(&c, true, false, 0xF3, 12, 22, 6, &why);
+    on = twt_ctl_step(&c, true, false, 0xF3, 12, 22, 6, &why);
+    CHECK("offline_blip_keeps_running", on);
+    run(&c, 1, 0xF3, 12);
+    for (int i = 0; i < 5; i++) on = twt_ctl_step(&c, true, false, 0xF3, 12, 22, 6, &why);
     CHECK("offline_holds", !on && why == TCTL_HOLD_OFFLINE);
     CHECK("offline_resume", run(&c, 5, 0xF3, 12));
 
@@ -76,6 +79,25 @@ int main(void) {
     CHECK("implausible_holds", !run(&c, 5, 0xF4, 12) && why == TCTL_HOLD_SWITCHES);
     c = (tctl_t){0};
     CHECK("two_switches_holds", !run(&c, 5, 0x91, 12) && why == TCTL_HOLD_SWITCHES);
+
+    /* Review 2026-12-08 #1: a flickering dead-low must not freeze the high or
+     * overflow decisions (the old whole-byte debounce never settled). */
+    c = (tctl_t){0};
+    run(&c, 5, 0xF1, 12); run(&c, 5, 0xF3, 12);
+    for (int i = 0; i < 6; i++) run(&c, 1, (i & 1) ? 0xF6 : 0xF7, 12);
+    CHECK("flicker_high_stops", !on);
+    c = (tctl_t){0};
+    run(&c, 5, 0xF1, 12); run(&c, 5, 0xF3, 12);
+    run(&c, 1, 0xFF, 12);
+    CHECK("overflow_raw_stops_at_once", !on && why == TCTL_HOLD_OVERFLOW);
+    for (int i = 0; i < 6; i++) run(&c, 1, (i & 1) ? 0xFE : 0xFF, 12);
+    CHECK("flicker_overflow_holds", !on && why == TCTL_HOLD_OVERFLOW);
+    /* Review #2: high switch dead (dry) - overflow must stop and NOT restart
+     * once the level falls back under the overflow switch. */
+    c = (tctl_t){0};
+    run(&c, 5, 0xF1, 12); run(&c, 5, 0xF3, 12);
+    CHECK("dead_high_overflow_holds", !run(&c, 5, 0xFB, 12) && why == TCTL_HOLD_OVERFLOW);
+    CHECK("dead_high_no_restart", !run(&c, 5, 0xF3, 12));
 
     CHECK("quiet_wrap", tctl_quiet(23, 22, 6) && tctl_quiet(3, 22, 6) &&
                         !tctl_quiet(6, 22, 6) && !tctl_quiet(12, 22, 6) &&

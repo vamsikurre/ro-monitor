@@ -642,10 +642,14 @@ the hub only **permits**.
 | Day | low switch dry | high switch wet |
 | Quiet hours (default 22–06, `/cal`) | dead-low switch dry | low switch wet |
 
-A run follows the rule of the hour it is in. A switch counts after ~10 s steady. With
-no synced clock, day rules apply. The hub drops the permit, whatever the hour, when
-TWT is offline, when the switches disagree or are not all fitted, or when the
-overflow switch is wet. Each of those raises one *RO plant held off by the hub*
+A run follows the rule of the hour it is in. Each switch counts after ~10 s steady,
+on its own, so one flickering switch cannot hide another. With no synced clock, day
+rules apply. The hub drops the permit, whatever the hour, when TWT has been offline
+for ~10 s, when the switches disagree or are not all fitted, or **at once** when the
+overflow switch reads wet. Overflow is checked before plausibility and ends the run,
+so a dead high switch costs one overflow trip, not a repeating one. An independent
+timer drops the relay if the hub's poll loop goes silent for 30 s, so a hung (not
+crashed) hub also stops the plant. Each of those raises one *RO plant held off by the hub*
 alert. State is shown on `/cal`, the dashboard's Aster panel (*RO control*) and the
 app (*RO Control*). A hub that reboots mid-fill holds until low goes dry again:
 never an overfill, possibly a part-filled tank.

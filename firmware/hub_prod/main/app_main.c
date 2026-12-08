@@ -542,7 +542,13 @@ static int16_t tank_switch_pct(uint8_t sw)
  * hour it is in. */
 typedef enum { TCTL_OFF, TCTL_FILLING, TCTL_IDLE, TCTL_QUIET,
                TCTL_HOLD_OFFLINE, TCTL_HOLD_SWITCHES, TCTL_HOLD_OVERFLOW } tctl_why_t;
-typedef struct { bool want_run; uint8_t stable, cand, cand_n; } tctl_t;
+typedef struct {
+    bool    want_run;
+    uint8_t stable;          /* debounced switch byte, bit by bit */
+    uint8_t last;            /* previous raw byte */
+    uint8_t n[8];            /* polls each bit has held its raw value */
+    uint8_t offline_n;       /* consecutive polls the node has not answered */
+} tctl_t;
 
 /* hour -1 = clock not set: never quiet. start == end: no quiet hours. */
 static bool tctl_quiet(int hour, uint8_t start, uint8_t end)
@@ -556,15 +562,28 @@ static bool twt_ctl_step(tctl_t *c, bool enabled, bool online, uint8_t sw,
                          int hour, uint8_t q_start, uint8_t q_end, tctl_why_t *why)
 {
     if (!enabled) { c->want_run = false; *why = TCTL_OFF; return false; }
-    if (online) {                         /* an offline node's byte is stale */
-        if (sw == c->cand) { if (c->cand_n < 255) c->cand_n++; }
-        else { c->cand = sw; c->cand_n = 1; }
-        if (c->cand_n >= TWT_CTL_DEBOUNCE_POLLS) c->stable = c->cand;
+    if (online) {
+        /* Per bit, so one flickering switch cannot freeze the others - a
+         * whole-byte debounce let a loose dead-low hide the overflow switch. */
+        c->offline_n = 0;
+        for (int i = 0; i < 8; i++) {
+            uint8_t m = (uint8_t)(1 << i);
+            if ((sw & m) == (c->last & m)) { if (c->n[i] < 255) c->n[i]++; }
+            else c->n[i] = 1;
+            if (c->n[i] >= TWT_CTL_DEBOUNCE_POLLS) c->stable = (uint8_t)((c->stable & ~m) | (sw & m));
+        }
+        c->last = sw;
+    } else if (c->offline_n < 255) {
+        c->offline_n++;              /* one dropped frame must not chatter the relay */
     }
     uint8_t s = c->stable;
-    if (!online)                                    { *why = TCTL_HOLD_OFFLINE;  return false; }
+    if (c->offline_n >= TWT_CTL_DEBOUNCE_POLLS) { *why = TCTL_HOLD_OFFLINE; return false; }
+    /* Overflow first and undebounced: stopping is the safe direction, and it must
+     * win over "implausible" - a dead high switch reads exactly that at overflow. */
+    if ((s & SW_OVERFLOW) || (online && (sw & (sw >> 4) & SW_OVERFLOW))) {
+        c->want_run = false; *why = TCTL_HOLD_OVERFLOW; return false;
+    }
     if ((s >> 4) != 0x0F || !switches_plausible(s)) { *why = TCTL_HOLD_SWITCHES; return false; }
-    if (s & SW_OVERFLOW) { c->want_run = false;       *why = TCTL_HOLD_OVERFLOW; return false; }
     bool quiet = tctl_quiet(hour, q_start, q_end);
     if (c->want_run) {
         if (s & (quiet ? SW_LOW : SW_HIGH)) c->want_run = false;
@@ -577,6 +596,18 @@ static bool twt_ctl_step(tctl_t *c, bool enabled, bool online, uint8_t sw,
 /* TWT_CTL_END */
 
 static tctl_t s_tctl;
+/* ms of the poll loop's last permit decision; 32-bit so the timer task reads it whole. */
+static volatile uint32_t s_tctl_fed_ms;
+
+/* Runs on the esp_timer task, independent of the poll loop. A crash or reset
+ * drops the relay by itself; a HUNG poll loop would leave the permit latched
+ * with nobody reading the overflow switch. This closes that gap. */
+static void tctl_guard(void *arg)
+{
+    (void)arg;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000);
+    if (s_tctl_fed_ms != 0 && now - s_tctl_fed_ms > TWT_CTL_STALL_MS) relay_set(0, false);
+}
 
 const char *tctl_word(uint8_t why, bool quiet)
 {
@@ -1762,6 +1793,12 @@ static void gf_apply(hub_state_t *s)
 
 static void poll_task(void *arg)
 {
+    {
+        static esp_timer_handle_t guard;
+        const esp_timer_create_args_t ga = { .callback = tctl_guard, .name = "tctl_guard" };
+        ESP_ERROR_CHECK(esp_timer_create(&ga, &guard));
+        ESP_ERROR_CHECK(esp_timer_start_periodic(guard, 5000000));
+    }
     /* Deadbands, remembered per parameter so report_*() can skip no-op updates. */
     int   last_rwt = INT32_MIN, last_twt = INT32_MIN, last_dos = INT32_MIN;
     int   last_hpp_on = -1, last_rwp_on = -1, last_fan = -1, last_alarm = -1, last_oc = -1, last_noprod = -1;
@@ -1876,6 +1913,7 @@ static void poll_task(void *arg)
             if (s_relay_test_until_us[0] == 0) relay_set(0, on);
             local.twt_ctl_why = (uint8_t)why;
             local.twt_ctl_quiet = tctl_quiet(hour, cal_twtc_quiet_start(), cal_twtc_quiet_end());
+            s_tctl_fed_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1;   /* never 0 = "not yet" */
         }
         command_fan(&local);
 
