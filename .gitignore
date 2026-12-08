@@ -78,3 +78,6 @@ temp/
 build/
 *.hex
 *.elf
+
+# Playwright MCP browser logs and snapshots
+.playwright-mcp/
