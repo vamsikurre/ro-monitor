@@ -52,8 +52,9 @@ State: `want_run` (bool), held across cycles. Relay 1 energised ⇔ `enabled && 
   - TWT node offline;
   - switches implausible or not all four fitted;
   - the **overflow** switch is wet;
-  - the `/cal` relay test is running on Relay 1. A test pulse still works as before;
-    the control simply does not fight it.
+  - (manual, 2026-12-08) `/cal` can latch Relay 1 to Run or Stop, which overrides the
+    level rules and quiet hours until set back to Auto or the hub reboots. A wet
+    overflow switch still cancels a manual Run.
 - **Start** (`want_run` false → true):
   - day: low dry;
   - quiet hours: dead low dry.
@@ -84,7 +85,7 @@ State: `want_run` (bool), held across cycles. Relay 1 energised ⇔ `enabled && 
 ## Commissioning (WIRING.md §7.2 to be rewritten)
 
 1. Lift the float wires off `TWT FLOTY`, and land Relay 1 `COM`/`NO` there.
-2. Meter it: hub idle reads open; a `/cal` Relay 1 test reads closed for 5 s. This
+2. Meter it: hub idle reads open; `/cal` Relay 1 Run reads closed. This
    also settles the as-built inversion recorded in §7.2.
 3. Enable on `/cal`. Watch one full day cycle (low → high) and one quiet-hours
    decision.

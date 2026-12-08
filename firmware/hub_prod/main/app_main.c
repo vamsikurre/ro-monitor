@@ -541,7 +541,8 @@ static int16_t tank_switch_pct(uint8_t sw)
  * hours start only at dead low and stop at low. A run follows the rule of the
  * hour it is in. */
 typedef enum { TCTL_OFF, TCTL_FILLING, TCTL_IDLE, TCTL_QUIET,
-               TCTL_HOLD_OFFLINE, TCTL_HOLD_SWITCHES, TCTL_HOLD_OVERFLOW } tctl_why_t;
+               TCTL_HOLD_OFFLINE, TCTL_HOLD_SWITCHES, TCTL_HOLD_OVERFLOW,
+               TCTL_MANUAL_RUN, TCTL_MANUAL_STOP } tctl_why_t;   /* last two: set by the caller */
 typedef struct {
     bool    want_run;
     uint8_t stable;          /* debounced switch byte, bit by bit */
@@ -619,6 +620,8 @@ const char *tctl_word(uint8_t why, bool quiet)
         case TCTL_HOLD_OFFLINE:  return "holding: TWT offline";
         case TCTL_HOLD_SWITCHES: return "holding: switches fault";
         case TCTL_HOLD_OVERFLOW: return "holding: OVERFLOW";
+        case TCTL_MANUAL_RUN:    return "manual: run";
+        case TCTL_MANUAL_STOP:   return "manual: stop";
     }
     return "?";
 }
@@ -1123,53 +1126,23 @@ static void report_stamp(esp_rmaker_device_t *dev, const char *name,
  * "leave it as is" — after five quiet minutes the node stops believing us and
  * falls back to its own thresholds.
  */
-/* When each test pulse ends. 0 = not under test. Written by the web handler,
- * cleared by the poll task - the only two things that touch the relays. */
-static int64_t s_relay_test_until_us[RELAY_HUB_COUNT];
-static int64_t s_fan_test_until_us = 0;
 
-/*
- * Start a momentary pulse. n is 1-5 as the page labels them: 1-4 are the hub's
- * own relays, 5 is the battery room fan on node 0x04.
- *
- * The fan is not a GPIO here - it lives at the far end of the RS485 chain - so
- * it is requested rather than driven, and command_fan() actions it on the next
- * cycle. Driving the bus from a web handler while the poll task owns it is a
- * race for the sake of two seconds.
- */
-bool relay_test_start(int n)
+static volatile int8_t s_relay_man[RELAY_HUB_COUNT];   /* RELAY_MAN_*, all AUTO at boot */
+
+/* Latched from /cal and held until changed or the hub reboots. Applied by the
+ * poll task on its next cycle, which is the only thing that drives the relays. */
+bool relay_manual_set(int n, int mode)
 {
-    int64_t until = esp_timer_get_time() + (int64_t)RELAY_TEST_MS * 1000;
-    if (n >= 1 && n <= RELAY_HUB_COUNT) {
-        relay_set(n - 1, true);
-        s_relay_test_until_us[n - 1] = until;
-        ESP_LOGW(TAG, "RELAY TEST: %s energised for %d ms - the Aster reads this as a fault",
-                 relay_name(n - 1), RELAY_TEST_MS);
-        return true;
-    }
-    if (n == RELAY_HUB_COUNT + 1) {
-        s_fan_test_until_us = until;
-        ESP_LOGW(TAG, "RELAY TEST: battery room fan on for %d ms", RELAY_TEST_MS);
-        return true;
-    }
-    return false;
+    if (n < 1 || n > RELAY_HUB_COUNT || mode < RELAY_MAN_AUTO || mode > RELAY_MAN_ON) return false;
+    s_relay_man[n - 1] = (int8_t)mode;
+    ESP_LOGW(TAG, "RELAY %d (%s) manual: %s", n, relay_name(n - 1),
+             mode == RELAY_MAN_AUTO ? "AUTO" : mode == RELAY_MAN_ON ? "ON (energised)" : "OFF");
+    return true;
 }
 
-/* Called every cycle. Reverting is not optional and not best-effort: a relay
- * left energised is a stopped plant. */
-static void relay_test_expire(void)
+int relay_manual_get(int n)
 {
-    int64_t now = esp_timer_get_time();
-    for (int i = 0; i < RELAY_HUB_COUNT; i++) {
-        if (s_relay_test_until_us[i] != 0 && now >= s_relay_test_until_us[i]) {
-            s_relay_test_until_us[i] = 0;
-            relay_set(i, false);
-            ESP_LOGI(TAG, "RELAY TEST: %s released", relay_name(i));
-        }
-    }
-    if (s_fan_test_until_us != 0 && now >= s_fan_test_until_us) {
-        s_fan_test_until_us = 0;
-    }
+    return (n >= 1 && n <= RELAY_HUB_COUNT) ? s_relay_man[n - 1] : RELAY_MAN_AUTO;
 }
 
 static int64_t s_fan_mode_set_us = 0;
@@ -1206,12 +1179,7 @@ static void command_fan(hub_state_t *s)
     }
 
     bool want = s->fan_on;
-    /* A field test outranks Auto for its few seconds, but not Force Off - if
-     * somebody has deliberately held the fan off, a test button should not
-     * quietly override them. */
-    if (s_fan_test_until_us != 0 && s->fan_mode != FAN_MODE_OFF) {
-        want = true;
-    } else if (s->fan_mode == FAN_MODE_ON) {
+    if (s->fan_mode == FAN_MODE_ON) {
         want = true;                       /* always allowed: ventilating is the safe direction */
     } else if (s->fan_mode == FAN_MODE_OFF &&
                s->battery_room.temp_deci_c < FAN_FORCE_OFF_CEILING_DECI) {
@@ -1900,17 +1868,27 @@ static void poll_task(void *arg)
             }
             dark_update(&local);
         }
-        relay_test_expire();
         {
-            /* Hub RO run permit on Relay 1 (COM/NO, WIRING.md 7.3). A running
-             * /cal test pulse owns the relay until it expires. */
+            /* Hub RO run permit on Relay 1 (COM/NO, WIRING.md 7.3), unless /cal has
+             * latched it. Manual RUN skips the level rules and quiet hours but not
+             * the overflow switch: that cancels it back to AUTO. */
             int hour = -1;
             time_t now = (time_t)now_epoch();
             if (now) { struct tm tm; localtime_r(&now, &tm); hour = tm.tm_hour; }
             tctl_why_t why;
             bool on = twt_ctl_step(&s_tctl, cal_twtc_enabled(), local.twt_online, local.twt.sw,
                                    hour, cal_twtc_quiet_start(), cal_twtc_quiet_end(), &why);
-            if (s_relay_test_until_us[0] == 0) relay_set(0, on);
+            if (s_relay_man[0] == RELAY_MAN_ON && local.twt_online &&
+                (local.twt.sw & (local.twt.sw >> 4) & SW_OVERFLOW)) {
+                s_relay_man[0] = RELAY_MAN_AUTO;
+                ESP_LOGW(TAG, "RELAY 1 manual RUN cancelled: TWT overflow switch wet");
+            }
+            if (s_relay_man[0] != RELAY_MAN_AUTO) {
+                on = s_relay_man[0] == RELAY_MAN_ON;
+                why = on ? TCTL_MANUAL_RUN : TCTL_MANUAL_STOP;
+            }
+            relay_set(0, on);
+            for (int i = 1; i < RELAY_HUB_COUNT; i++) relay_set(i, s_relay_man[i] == RELAY_MAN_ON);
             local.twt_ctl_why = (uint8_t)why;
             local.twt_ctl_quiet = tctl_quiet(hour, cal_twtc_quiet_start(), cal_twtc_quiet_end());
             s_tctl_fed_ms = (uint32_t)(esp_timer_get_time() / 1000) | 1;   /* never 0 = "not yet" */

@@ -120,7 +120,6 @@ extern "C" {
  * request. Deliberate: a dedicated timer is one more thing that can fail to
  * fire, and the poll loop runs whatever else goes wrong. If it stopped
  * running the watchdog resets the hub, and boot de-energises every relay. */
-#define RELAY_TEST_MS           5000
 #define RELAY_HUB_COUNT         4       /* the fan on node 0x04 is the fifth */
 
 #define GPIO_LED_STATUS         2
@@ -381,6 +380,13 @@ typedef enum {
 #define ALERT_OVERFLOW_CONFIRM  3
 /* Hub TWT control: a switch edge counts after this many polls (~10 s). */
 #define TWT_CTL_DEBOUNCE_POLLS  5
+/* Manual latch per hub relay, from /cal. RAM only: a reboot returns all to AUTO.
+ * Relay 1 AUTO = the TWT run permit; relays 2-4 AUTO = released. */
+#define RELAY_MAN_AUTO          0
+#define RELAY_MAN_OFF           1
+#define RELAY_MAN_ON            2
+bool relay_manual_set(int n, int mode);   /* n 1..RELAY_HUB_COUNT; false if out of range */
+int  relay_manual_get(int n);
 /* Poll loop silent this long -> the guard timer drops Relay 1. A cycle can take
  * ~7 s (POLL_CYCLE_MS note), so this is several missed cycles, not a slow one. */
 #define TWT_CTL_STALL_MS        30000

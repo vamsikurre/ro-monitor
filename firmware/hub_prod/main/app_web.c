@@ -41,7 +41,6 @@
 
 /* Implemented in app_main.c: the poll task owns the relays and the RS485 bus,
  * so a web handler asks rather than drives. */
-bool relay_test_start(int n);
 
 /* Also app_main.c: the console ring is filled from the logging path, which runs
  * long before this file has a server to serve it from. */
@@ -1487,37 +1486,30 @@ static esp_err_t cal_get(httpd_req_t *req)
         k->ctrl_node ? " checked" : "", k->bore_act ? " checked" : "", k->sump_act ? " checked" : "");
 
     PAGE_APPEND(
-        "<fieldset id=relays><legend>Relay test</legend>");
+        "<fieldset id=relays><legend>Relays (manual)</legend>");
     for (int i = 0; i < RELAY_HUB_COUNT; i++) {
-        PAGE_APPEND(
-            "<form method=post action='/api/cal/relay' style='display:inline'>"
-            "<input type=hidden name=n value='%d'>"
-            "<button>%d &middot; %s</button></form> ", i + 1, i + 1, relay_name(i));
+        static const char *m_word[] = { "AUTO", "OFF", "ON" };
+        static const char *mode_val[] = { "auto", "on", "off" };
+        int m = relay_manual_get(i + 1);
+        PAGE_APPEND("<p>%d &middot; %s: <b>%s</b> ", i + 1, relay_name(i),
+                    i == 0 && m == RELAY_MAN_ON ? "RUN" : i == 0 && m == RELAY_MAN_OFF ? "STOP" : m_word[m]);
+        for (int k = 0; k < 3; k++) {
+            const char *label = k == 0 ? "Auto" : i == 0 ? (k == 1 ? "Run" : "Stop") : (k == 1 ? "On" : "Off");
+            PAGE_APPEND(
+                "<form method=post action='/api/cal/relay' style='display:inline'>"
+                "<input type=hidden name=n value='%d'><input type=hidden name=mode value='%s'>"
+                "<button>%s</button></form> ", i + 1, mode_val[k], label);
+        }
+        PAGE_APPEND("</p>");
     }
     PAGE_APPEND(
-        "<form method=post action='/api/cal/relay' style='display:inline'>"
-        "<input type=hidden name=n value='%d'>"
-        "<button>%d &middot; Battery fan</button></form>"
-        "<p><small><b>Relay 1 is wired inverted as built</b> (WIRING.md &sect;7.2): its "
-        "contact is parallel with the treated water float, so energising it shorts that "
-        "float out and tells the Aster the tank is NOT full &mdash; it starts the plant "
-        "rather than stopping it, and on 2026-09-13 nothing stopped it again. Expect that "
-        "when testing, and watch the tank. "
-        "Each button energises that relay for <b>about %d s</b> and the hub "
-        "releases it &mdash; the release runs from the poll loop, so it lands on the "
-        "next cycle and the pulse is %d&ndash;%d s rather than exact. That is the "
-        "right trade: a timer of its own could be missed, whereas the poll loop runs "
-        "whatever else fails, and a watchdog reset de-energises every relay anyway. "
-        "There is no latch and no off button on purpose: relays 1&ndash;4 "
-        "are float emulation, and energised is what tells the Aster the tank is full, "
-        "the raw water is empty, or the dosing is low (&sect;7.2) &mdash; one left on "
-        "stops the plant. Listen for the click and meter <code>COM</code>&ndash;"
-        "<code>NC</code>; de-energised is closed. The fan is on node 0x04, so it "
-        "answers on the next poll rather than instantly, and a test will not override "
-        "a fan you have deliberately forced OFF.</small></p></fieldset>",
-        RELAY_HUB_COUNT + 1, RELAY_HUB_COUNT + 1,
-        RELAY_TEST_MS / 1000, RELAY_TEST_MS / 1000,
-        (RELAY_TEST_MS + POLL_CYCLE_MS) / 1000);
+        "<p><small>Buttons <b>latch</b> until changed; a hub reboot returns every relay to "
+        "Auto. <b>Relay 1</b> is the RO run permit (COM/NO on TWT FLOTY, WIRING.md &sect;7.3): "
+        "Auto = level control, Run = plant may run whatever the level or the hour, Stop = "
+        "plant held. A wet TWT overflow switch cancels Run back to Auto. <b>Relays 2&ndash;4</b> "
+        "energised tell the Aster RWT empty / dosing low / the spare fault (&sect;7.2), which "
+        "stops the plant; Auto = released. The battery fan is under Fan Mode in the app."
+        "</small></p></fieldset>");
 
     PAGE_APPEND(
         "<fieldset><legend>This page's password</legend>"
@@ -1970,28 +1962,18 @@ static esp_err_t cal_plant_post(httpd_req_t *req)
     return redirect_to(req, "/cal#plant");
 }
 
-/*
- * Momentary relay test. One button, one pulse, and the firmware releases it -
- * there is deliberately no "off" button and no latch.
- *
- * Every hub relay reads as a FAULT at the Aster when energised (WIRING.md 7.2),
- * so a latching control here would let somebody stop the plant by clicking a
- * thing and walking away. RELAY_TEST_MS is long enough to hear the click and get
- * a meter on the contact.
- *
- * Behind the password like everything else that changes something. That is not a
- * per-handler decision any more - gate() refuses anything not marked .open.
- */
+/* Latch one hub relay: n 1..4, mode auto|on|off. Behind the password like every
+ * other POST - gate() refuses anything not marked .open. */
 static esp_err_t cal_relay_post(httpd_req_t *req)
 {
-    char body[64], nbuf[8];
+    char body[64], nbuf[8], mbuf[8];
     if (read_body(req, body, sizeof(body)) != ESP_OK) return bad(req, "body too long");
-    if (!form_field(body, "n", nbuf, sizeof(nbuf))) return bad(req, "need n");
-
-    int n = atoi(nbuf);
-    if (!relay_test_start(n)) {
-        return bad(req, "relay must be 1-5");
+    if (!form_field(body, "n", nbuf, sizeof(nbuf)) || !form_field(body, "mode", mbuf, sizeof(mbuf))) {
+        return bad(req, "need n and mode");
     }
+    int mode = !strcmp(mbuf, "auto") ? RELAY_MAN_AUTO : !strcmp(mbuf, "on") ? RELAY_MAN_ON
+             : !strcmp(mbuf, "off") ? RELAY_MAN_OFF : -1;
+    if (!relay_manual_set(atoi(nbuf), mode)) return bad(req, "relay 1-4, mode auto/on/off");
     return redirect_to(req, "/cal#relays");
 }
 
@@ -2023,7 +2005,7 @@ static esp_err_t cal_scan_post(httpd_req_t *req)
  *   ssid    - Join. Replace the credentials, then connect.
  *
  * Direct esp_wifi_* calls rather than handing the work to the poll task the way
- * relay_test_start() does. That indirection exists because the poll task owns
+ * relay_manual_set() does. That indirection exists because the poll task owns
  * the relays and the RS485 bus; nothing owns the radio and the driver takes its
  * own lock, so a hop through app_main.c would buy nothing but a queue.
  *

@@ -603,16 +603,17 @@ Polarity follows Section 6.1 and is **not** interchangeable between terminals. *
 >
 > **This also corrects §0.2**, which records that none of the relay output wires exist yet. At least Relay 1 is landed on `TWT FLOTY`. Re-survey the other three before trusting any row in this table.
 
-> **The 5 s test pulse cannot exercise an interlock slower than itself.** `RELAY_TEST_MS` is 5 s. §6.5 records `LO PRESS. DBNCE` at a factory 015 s, then `LPS TRIP` at a factory 03 min — so the relay releases ten seconds before the debounce would even register, and a "nothing happened" result on `LPS` proves nothing either way. To test `LPS` genuinely, open the loop at the terminal and **hold** it: 15 s to register, up to 3 min to trip, and watch the display rather than the alarm contact (§6.5 — they are two separate observations).
+> **Slow interlocks need a held relay.** §6.5 records `LO PRESS. DBNCE` at a factory 015 s, then `LPS TRIP` at a factory 03 min. Latch the relay (below) and leave it for the full 3 min, watching the display rather than the alarm contact (§6.5 — they are two separate observations).
 
-**Testing them in the field: `/cal` has a Relay test panel.** Five buttons — the
-four hub relays and the battery-room fan — each of which energises its relay for
-**5 s** and then releases it. There is no latch and no off button, deliberately:
-energised is the *fault* state on every one of these lines, so a control that
-stayed on would let somebody stop the plant by clicking a button and walking
-away. Listen for the click and meter `COM`–`NC`; **de-energised is closed**. The
-fan is on node `0x04`, so it answers on the next poll rather than instantly, and
-a test will not override a fan deliberately forced OFF from the app.
+**Manual control in the field: `/cal` has a *Relays (manual)* panel** (2026-12-08,
+replacing the 5 s test pulse). Each hub relay has Auto / On / Off buttons (Relay 1:
+Auto / Run / Stop) that **latch** until changed; a hub reboot returns every relay to
+Auto. Relays 2–4 energised are the *fault* state on their lines, so On stops the
+plant until somebody sets it back to Auto. Relay 1 is the RO run permit (§7.3):
+Run lets the plant make water whatever the level or the hour, Stop holds it, and a
+wet TWT overflow switch cancels Run back to Auto. Listen for the click and meter
+the contact. The battery-room fan is no longer on this panel: use Fan Mode in the
+app.
 
 > **Never substitute a hub relay for the real `LPS` or `HPS` switch.** Doing so hands dry-run and over-pressure protection to an ESP32. If a remote stop is wanted, wire Relay 4 **in series** with the real `LPS` loop (`COM`/`NC`, either the switch or the hub can open it) or **in parallel** across `HPS` (`COM`/`NO`, either can close it). The mechanical switch keeps its authority in both arrangements.
 
@@ -664,7 +665,8 @@ dead-low alert reports that.
    coil them nearby.
 2. Hub running, relay idle: meter `TWT FLOTY`. **Open** = the relay is on `COM`/`NO`.
    Closed = move that wire from `NC` to `NO` on relay channel 1.
-3. `/cal` Relay 1 test: click, and **closed for 5 s**. Reversed means the module's
+3. `/cal` Relay 1 **Run**: meter **closed**; **Stop** or Auto with control off: open;
+   then set it back to **Auto**. Reversed means the module's
    trigger polarity disagrees with `RELAY_ON` (§7.2 as-built note): fix the
    constant, not the wiring.
 4. Enable *RO control (TWT)* on `/cal`. Watch one day fill (low → high) and one
