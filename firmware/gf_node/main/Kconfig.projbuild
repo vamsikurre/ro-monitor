@@ -25,11 +25,11 @@ menu "Ground-floor node"
         string "Netmask"
         default "255.255.255.0"
     config GF_FLOAT_LOW_LEVEL
-        int "GPIO 26 level that means the sump float is LOW (utility node)"
+        int "Float input level (GPIO 26, S3: 18) that means the sump float is LOW (utility node)"
         range 0 1
         default 0
         help
-            The PC817 pulls GPIO 26 low when the float loop is closed. 0 = opto
+            The PC817 pulls the float input low when the float loop is closed. 0 = opto
             on means sump low; set 1 if the float is wired the other way round.
     config GF_CTL_TOKEN
         string "Control token (pump commands, config push, OTA)"

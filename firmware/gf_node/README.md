@@ -50,6 +50,12 @@ idf.py -B build_util -D SDKCONFIG=build_util/sdkconfig -D SDKCONFIG_DEFAULTS="sd
 idf.py -B build_util -D SDKCONFIG=build_util/sdkconfig menuconfig   # SSID, password, static IP
 idf.py -B build_util -D SDKCONFIG=build_util/sdkconfig build
 idf.py -B build_util -D SDKCONFIG=build_util/sdkconfig -p COMx flash monitor
+
+# Utility role on the ESP32-S3 board (pins: main/pins_s3.h; relays active-low; SHT40)
+idf.py -B build_util_s3 -D SDKCONFIG=build_util_s3/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.util;sdkconfig.util_s3" set-target esp32s3
+idf.py -B build_util_s3 -D SDKCONFIG=build_util_s3/sdkconfig menuconfig   # SSID, password, static IP, control token
+idf.py -B build_util_s3 -D SDKCONFIG=build_util_s3/sdkconfig build
+idf.py -B build_util_s3 -D SDKCONFIG=build_util_s3/sdkconfig -p COMx flash monitor   # the CP2102 "UART" USB-C port
 ```
 
 `-D SDKCONFIG_DEFAULTS` only matters on `set-target`, since that is the step

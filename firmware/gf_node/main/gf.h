@@ -30,6 +30,14 @@
 #define GPIO_LOOP_SENSE     34      /* ADC1_CH6, J-LOOP pin 2 */
 #define GPIO_PRESS_FIT      25      /* J-PRESS shunt to GND = pressure */
 /* Utility node. */
+#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_GF_ROLE_SUMP
+#error "the sump role is ESP32-only; the S3 build is the utility node"
+#endif
+#include "pins_s3.h"
+#else
+#define RLY_ON              1       /* high-trigger */
+#define GF_SHT40            0
 #define GPIO_BORE_CT_L1     32      /* ADC1_CH4 */
 #define GPIO_BORE_CT_L2     33      /* ADC1_CH5 */
 #define GPIO_BORE_CT_L3     34      /* ADC1_CH6 */
@@ -45,6 +53,7 @@
 #define GPIO_RLY_SUMP_STOP  18
 #define GPIO_I2C_SDA        21
 #define GPIO_I2C_SCL        22
+#endif
 
 #define SAMPLE_PERIOD_MS    2000
 #define OTA_CONFIRM_MS      120000  /* must be valid before this or roll back */

@@ -76,8 +76,13 @@ static const char *TAG = "util";
  * /api/telemetry request run between esp_rom_delay_us() calls rather than
  * queuing behind the whole 1.2 s. */
 static const adc_channel_t s_ch[6] = {
+#if CONFIG_IDF_TARGET_ESP32S3   /* S3 design 3: bias board S5 S6 S3 / S4 S1 S2 */
+    ADC_CHANNEL_5, ADC_CHANNEL_6, ADC_CHANNEL_3,   /* GPIO 6 7 4: bore L1 L2 L3 */
+    ADC_CHANNEL_4, ADC_CHANNEL_0, ADC_CHANNEL_1,   /* GPIO 5 1 2: sump Common Start Run */
+#else
     ADC_CHANNEL_4, ADC_CHANNEL_5, ADC_CHANNEL_6,   /* GPIO 32 33 34: bore L1 L2 L3 */
     ADC_CHANNEL_7, ADC_CHANNEL_0, ADC_CHANNEL_3,   /* GPIO 35 36 39: sump L1 L2 L3 */
+#endif
 };
 static uint16_t s_mv[6];
 static bool s_pump_on;
@@ -140,8 +145,13 @@ static uint8_t sht30_crc8(uint8_t hi, uint8_t lo)
  * must gate on, not the numbers. */
 static bool sht30_read(int16_t *t, uint16_t *rh)
 {
+#if GF_SHT40   /* single-byte command, high repeatability, 8.3 ms max; same CRC and T formula */
+    const uint8_t cmd[1] = { 0xFD };
+    if (i2c_master_transmit(s_sht, cmd, 1, 100) != ESP_OK) return false;
+#else
     const uint8_t cmd[2] = { 0x2C, 0x06 };
     if (i2c_master_transmit(s_sht, cmd, 2, 100) != ESP_OK) return false;
+#endif
     /* 40 ms, not 20. vTaskDelay() rounds DOWN to whole ticks and the first one
      * is already in progress, so 20 ms at the default 100 Hz tick is two ticks
      * that can elapse in as little as ~10 ms - against a high-repeatability
@@ -154,7 +164,12 @@ static bool sht30_read(int16_t *t, uint16_t *rh)
     if (sht30_crc8(d[0], d[1]) != d[2] || sht30_crc8(d[3], d[4]) != d[5]) return false;
     uint16_t rt = ((uint16_t)d[0] << 8) | d[1], rh_raw = ((uint16_t)d[3] << 8) | d[4];
     *t  = (int16_t)(-450 + (int16_t)(((int32_t)1750 * rt) / 65535L));
+#if GF_SHT40   /* RH = -6 + 125 * raw / 65535, can leave 0..100 % and is clamped */
+    int32_t r = -60 + (int32_t)(((int32_t)1250 * rh_raw) / 65535L);
+    *rh = (uint16_t)(r < 0 ? 0 : r > 1000 ? 1000 : r);
+#else
     *rh = (uint16_t)(((uint32_t)1000 * rh_raw) / 65535UL);
+#endif
     return true;
 }
 
@@ -168,8 +183,13 @@ void sensors_init(void)
     ESP_ERROR_CHECK(adc_oneshot_new_unit(&u, &s_adc));
     adc_oneshot_chan_cfg_t c = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
     for (int i = 0; i < 6; i++) ESP_ERROR_CHECK(adc_oneshot_config_channel(s_adc, s_ch[i], &c));
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED   /* S3 */
+    adc_cali_curve_fitting_config_t cc = { .unit_id = ADC_UNIT_1, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
+    s_cali_ok = adc_cali_create_scheme_curve_fitting(&cc, &s_cali) == ESP_OK;
+#else
     adc_cali_line_fitting_config_t cc = { .unit_id = ADC_UNIT_1, .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
     s_cali_ok = adc_cali_create_scheme_line_fitting(&cc, &s_cali) == ESP_OK;
+#endif
 
     i2c_master_bus_config_t bc = { .i2c_port = I2C_NUM_0, .sda_io_num = GPIO_I2C_SDA, .scl_io_num = GPIO_I2C_SCL,
                                    .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true };
@@ -177,7 +197,7 @@ void sensors_init(void)
     i2c_device_config_t dc = { .dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x44, .scl_speed_hz = 100000 };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(s_bus, &dc, &s_sht));
 
-    ESP_LOGI(TAG, "6 ADC1 clamp channels, PUMP ON on %d, SHT30 0x44", GPIO_PUMP_ON);
+    ESP_LOGI(TAG, "6 ADC1 clamp channels, PUMP ON on %d, %s 0x44", GPIO_PUMP_ON, GF_SHT40 ? "SHT40" : "SHT30");
 }
 
 void sensors_sample(void)

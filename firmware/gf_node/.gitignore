@@ -4,3 +4,4 @@ build_util/
 sdkconfig
 sdkconfig.old
 dependencies.lock
+build_util_s3/

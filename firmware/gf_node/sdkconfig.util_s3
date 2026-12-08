@@ -1,0 +1,7 @@
+# Utility node 0x06 on the ESP32-S3 DevKitC-1 N16R8, layered last:
+# SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.util;sdkconfig.util_s3" (see README).
+# Pin map is main/pins_s3.h. SD history is not in this build yet.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
