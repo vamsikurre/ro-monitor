@@ -21,11 +21,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <time.h>
 
 #include <esp_app_desc.h>
 #include <esp_netif.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -625,7 +628,7 @@ static esp_err_t telemetry_get(httpd_req_t *req)
 
     int n = snprintf(json, sizeof(json),
         "{"
-        "\"sys\":{\"uptime_s\":%lld,\"rssi\":%d,\"fw\":\"%s\",\"reset_reason\":\"%s\",\"heap_free\":%u,\"heap_min\":%u},"
+        "\"sys\":{\"uptime_s\":%lld,\"epoch\":%lu,\"rssi\":%d,\"fw\":\"%s\",\"reset_reason\":\"%s\",\"heap_free\":%u,\"heap_min\":%u},"
         "\"rs485\":{\"online\":%d,\"total\":3,\"errors\":%lu,\"last_poll_ms\":%lu,"
           "\"failures\":\"%s\"},"
         "\"tanks\":{"
@@ -688,7 +691,9 @@ static esp_err_t telemetry_get(httpd_req_t *req)
           "{\"id\":\"0x06\",\"role\":\"Utility\",\"link\":\"Wi-Fi\",\"state\":\"%s\",\"age_s\":%d,\"ip\":\"%s\",\"fw\":\"%s\"}"
         "]"
         "}",
-        esp_timer_get_time() / 1000000, wifi_rssi(),
+        esp_timer_get_time() / 1000000,
+        /* 0 until SNTP has set the clock - same threshold as now_epoch(). */
+        (unsigned long)(time(NULL) > 1700000000 ? time(NULL) : 0), wifi_rssi(),
         esp_app_get_description()->version, reset_word(),
         /* Both, because they answer different questions. free_heap bounces with
          * every HTTP response and says almost nothing on its own; the minimum
@@ -1536,6 +1541,11 @@ static esp_err_t cal_get(httpd_req_t *req)
         "HTTP on the local network &mdash; adequate for a calibration constant, not "
         "for anything that moves water.</small></p></fieldset>", CAL_USER);
 
+    /* Kept short: the page sits close to WEB_SCRATCH_BYTES. */
+    PAGE_APPEND(
+        "<form method=post action='/api/cal/reboot' onsubmit=\"return confirm('Reboot hub?')\">"
+        "<input type=hidden name=go value=1><button>Reboot hub</button></form>");
+
     if (n >= (int)WEB_SCRATCH_BYTES) {
         httpd_resp_send_500(req);
         return ESP_FAIL;
@@ -2135,6 +2145,22 @@ static esp_err_t cal_ap_pass_post(httpd_req_t *req)
         "reopen <a href='/cal#wifi'>/cal</a>.</p>", HTTPD_RESP_USE_STRLEN);
 }
 
+/* Same effect as the RainMaker app's Reboot: the trend strip and event log are
+ * RAM-only and start again; run time is saved to NVS every DAY_SAVE_S. */
+static esp_err_t cal_reboot_post(httpd_req_t *req)
+{
+    char body[32];
+    if (read_body(req, body, sizeof(body)) != ESP_OK) return bad(req, "body too long");
+    ESP_LOGW(TAG, "reboot requested from /cal");
+    httpd_resp_set_hdr(req, "Refresh", "20;url=/cal");
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_send(req, "<p>Rebooting &mdash; this page returns to /cal in 20 s.</p>",
+                    HTTPD_RESP_USE_STRLEN);
+    vTaskDelay(pdMS_TO_TICKS(500));   /* let the reply leave before the restart */
+    esp_restart();
+    return ESP_OK;
+}
+
 static esp_err_t cal_pass_post(httpd_req_t *req)
 {
     char body[128], pass[48];
@@ -2186,6 +2212,7 @@ esp_err_t web_start(void)
         { "/api/cal/wifi",  HTTP_POST, cal_wifi_post,  false },  /* Reconnect / Join */
         { "/api/cal/ap_pass", HTTP_POST, cal_ap_pass_post, false },
         { "/api/cal/pass",  HTTP_POST, cal_pass_post,  false },
+        { "/api/cal/reboot", HTTP_POST, cal_reboot_post, false },
     };
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
