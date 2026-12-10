@@ -293,6 +293,7 @@ Verified 2026-09-07 against fw `65c3f34`:
 | Project gate | the image's project name must be `ro_hub` (`CMakeLists.txt`); it is |
 
 Procedure: commit → **`idf.py reconfigure build`** (CMake caches the version at configure time; a plain `build` after a commit still stamps the previous hash — seen 2026-09-07) → `dashboard.rainmaker.espressif.com` → *Firmware Images* → upload `build/ro_hub.bin` → *Start OTA Job* on node **`WbghCiucNjUHruMS8sVnD4`** — *RO Plant Monitor - DB28*.
+From a PC instead: `python docs/rmaker_ota.py WbghCiucNjUHruMS8sVnD4 build/ro_hub.bin "Water Plant Monitor-<n>"` — see [RAINMAKER_OTA.md](RAINMAKER_OTA.md).
 
 > **Two nodes named `RO Plant Monitor` exist on the account, and only one is live.**
 > The name suffix is the last two bytes of the Wi-Fi STA MAC
